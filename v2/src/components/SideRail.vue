@@ -1,0 +1,175 @@
+<script setup lang="ts">
+import { computed } from 'vue'
+import { counts, selectFirstVisible, state, type Filter } from '@/stores/app'
+import type { TaskList } from '@/api/types'
+
+defineEmits<{ (e: 'settings'): void }>()
+
+const f = computed(() => state.filter)
+
+function pick(kind: Filter['kind'], listId?: number) {
+  state.filter = { kind, listId }
+  selectFirstVisible()
+}
+
+function isOn(kind: Filter['kind'], listId?: number) {
+  return f.value.kind === kind && (kind !== 'list' || f.value.listId === listId)
+}
+
+function listCount(l: TaskList) {
+  return counts.value.byList[l.id] ?? 0
+}
+</script>
+
+<template>
+  <aside class="rail">
+    <div class="scroll">
+      <div class="sect">
+        <button class="nav" :class="{ on: isOn('today') }" @click="pick('today')">
+          <svg class="ico" viewBox="0 0 16 16" aria-hidden="true">
+            <circle cx="8" cy="8" r="3.1" fill="none" stroke="currentColor" stroke-width="1.2" />
+            <path d="M8 1.4v1.4M8 13.2v1.4M1.4 8h1.4M13.2 8h1.4M3.3 3.3l1 1M11.7 11.7l1 1M12.7 3.3l-1 1M4.3 11.7l-1 1" stroke="currentColor" stroke-width="1.05" stroke-linecap="round" />
+          </svg>
+          <span class="label">今天</span>
+          <span class="n num">{{ counts.today }}</span>
+        </button>
+        <button class="nav" :class="{ on: isOn('all') }" @click="pick('all')">
+          <svg class="ico" viewBox="0 0 16 16" aria-hidden="true">
+            <path d="M8 1.8l5.4 3.1L8 8 2.6 4.9 8 1.8z" fill="none" stroke="currentColor" stroke-width="1.15" stroke-linejoin="round" />
+            <path d="M2.6 8L8 11.1 13.4 8M2.6 11.1L8 14.2l5.4-3.1" fill="none" stroke="currentColor" stroke-width="1.15" stroke-linejoin="round" />
+          </svg>
+          <span class="label">全部</span>
+          <span class="n num">{{ counts.all }}</span>
+        </button>
+        <button class="nav" :class="{ on: isOn('done') }" @click="pick('done')">
+          <svg class="ico" viewBox="0 0 16 16" aria-hidden="true">
+            <circle cx="8" cy="8" r="6.1" fill="none" stroke="currentColor" stroke-width="1.2" />
+            <path d="M5.2 8.2l2 2 3.6-4" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round" />
+          </svg>
+          <span class="label">已完成</span>
+          <span class="n num">{{ counts.done }}</span>
+        </button>
+      </div>
+
+      <div class="sect">
+        <div class="sect-h">清单</div>
+        <button
+          v-for="l in state.lists"
+          :key="l.id"
+          class="nav"
+          :class="{ on: isOn('list', l.id) }"
+          @click="pick('list', l.id)"
+        >
+          <span class="dot" :style="{ background: l.color }" />
+          <span class="label">{{ l.name }}</span>
+          <span class="n num">{{ listCount(l) }}</span>
+        </button>
+      </div>
+
+      <div class="foot">
+        <button class="nav subtle" @click="$emit('settings')">
+          <svg class="ico" viewBox="0 0 16 16" aria-hidden="true">
+            <path d="M8 1.9a4.1 4.1 0 00-4.1 4.1c0 3.1-1.2 4-1.2 4h10.6s-1.2-.9-1.2-4A4.1 4.1 0 008 1.9z" fill="none" stroke="currentColor" stroke-width="1.15" stroke-linejoin="round" />
+            <path d="M6.4 12.4a1.7 1.7 0 003.2 0" fill="none" stroke="currentColor" stroke-width="1.15" stroke-linecap="round" />
+          </svg>
+          <span class="label">提醒与稍后</span>
+        </button>
+      </div>
+    </div>
+  </aside>
+</template>
+
+<style scoped>
+.rail {
+  width: 236px;
+  flex: 0 0 236px;
+  height: 100%;
+  max-height: 100%;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  padding: 2px 0 0;
+}
+.scroll {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  padding: 0 2px;
+  display: flex;
+  flex-direction: column;
+}
+.sect {
+  margin-bottom: 18px;
+}
+.sect-h {
+  font-size: 10.5px;
+  letter-spacing: 0.14em;
+  color: var(--ink-3);
+  padding: 0 10px 6px;
+}
+.nav {
+  width: 100%;
+  height: 34px;
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--ink-2);
+  font-size: 13px;
+  cursor: default;
+  text-align: left;
+}
+.nav:hover {
+  background: var(--hover);
+}
+.nav.on {
+  background: var(--bg);
+  color: var(--ink-1);
+  box-shadow: 0 1px 2px rgba(15, 35, 34, 0.06);
+}
+.ico {
+  width: 15px;
+  height: 15px;
+  flex: 0 0 15px;
+  color: var(--ink-3);
+}
+.nav.on .ico {
+  color: var(--ink-2);
+}
+.label {
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.n {
+  font-size: 11.5px;
+  color: var(--ink-3);
+  min-width: 16px;
+  text-align: right;
+}
+.nav.on .n {
+  color: var(--ink-2);
+}
+.dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  margin: 0 4px;
+  flex: 0 0 7px;
+  opacity: 0.75;
+}
+.foot {
+  margin-top: auto;
+  padding: 8px 0 2px;
+  border-top: 1px solid var(--hair);
+}
+.nav.subtle {
+  color: var(--ink-3);
+  font-size: 12.5px;
+}
+</style>

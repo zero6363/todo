@@ -1,0 +1,24 @@
+[package]
+name = "qingdaiban"
+version = "2.0.0"
+description = "轻待办 · Windows 本地待办"
+edition = "2021"
+rust-version = "1.77"
+
+[lib]
+name = "qingdaiban_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = ["tray-icon"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+chrono = "0.4"
+rusqlite = { version = "0.32", features = ["bundled"] }
+qingdaiban-core = { path = "../crates/core" }
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_UI_WindowsAndMessaging"] }

@@ -1,0 +1,27 @@
+import { invoke } from '@tauri-apps/api/core'
+import { listen, type UnlistenFn } from '@tauri-apps/api/event'
+import type { Bootstrap, Parsed, Settings, Task, TaskPatch, TaskTiming } from './types'
+
+export const isTauri = typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window
+
+export const tauriApi = {
+  bootstrap: () => invoke<Bootstrap>('bootstrap'),
+  parsePreview: (text: string) => invoke<Parsed>('parse_preview', { text }),
+  addTask: (text: string, timing?: TaskTiming) =>
+    invoke<number>('add_task', {
+      text,
+      dueDate: timing?.dueDate ?? null,
+      dueTime: timing?.dueTime ?? null
+    }),
+  updateTask: (patch: TaskPatch) => invoke<void>('update_task', { patch }),
+  toggleTask: (id: number, done: boolean) => invoke<void>('toggle_task', { id, done }),
+  deleteTask: (id: number) => invoke<void>('delete_task', { id }),
+  snoozeTask: (id: number, minutes: number) => invoke<void>('snooze_task', { id, minutes }),
+  rescheduleTask: (id: number, date: string | null, time: string | null) =>
+    invoke<void>('reschedule_task', { id, date, time }),
+  saveSettings: (settings: Settings) => invoke<void>('save_settings', { settings }),
+  pendingReminders: () => invoke<Task[]>('pending_reminders'),
+  async onReminder(cb: (list: Task[]) => void): Promise<UnlistenFn> {
+    return listen<Task[]>('reminder', (e) => cb(e.payload))
+  }
+}

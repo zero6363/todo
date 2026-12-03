@@ -1,0 +1,1045 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>轻待办 · 界面风格确认</title>
+<style>
+/* ══════════════════════════════════════════════════════════════
+   轻待办 v2 · 界面风格确认稿
+   栈：Vue 3 + Naive UI 2（CDN），token 全量外置，可直接搬进 Vite 工程
+   三个强调色 A/B/C 可在标题栏右上切换，用来确认配色方向
+   ══════════════════════════════════════════════════════════════ */
+*{box-sizing:border-box}
+html,body{height:100%}
+body{
+  margin:0;overflow:hidden;
+  font-family:"Segoe UI Variable Text","Segoe UI","Microsoft YaHei UI","Microsoft YaHei",system-ui,sans-serif;
+  font-size:14px;line-height:1.55;color:var(--ink-1);background:var(--page);
+  -webkit-font-smoothing:antialiased;text-rendering:optimizeLegibility;
+}
+:root{
+  --num:Bahnschrift,"Segoe UI Variable Display","Segoe UI",sans-serif;
+  --r-panel:12px; --r-row:8px; --r-ctrl:6px;
+  --ease:cubic-bezier(.22,.61,.36,1);
+}
+button{font:inherit;color:inherit;border:0;background:none;cursor:pointer}
+.ic{display:inline-flex;width:16px;height:16px;flex:none}
+.ic svg{width:100%;height:100%;display:block}
+
+/* ── 窗口 ───────────────────────────────────────────────────── */
+.win{height:100vh;display:flex;flex-direction:column;background:var(--page)}
+.titlebar{
+  height:38px;flex:none;display:flex;align-items:center;gap:10px;padding-left:14px;
+  border-bottom:1px solid var(--hair);user-select:none;
+}
+.brand{display:flex;align-items:center;gap:8px;font-size:13px;font-weight:600;letter-spacing:.01em}
+.brand .mark{width:16px;height:16px;border-radius:5px;background:var(--accent);color:var(--accent-ink);display:grid;place-items:center}
+.brand .mark .ic{width:10px;height:10px}
+.tag-local{
+  font-size:10px;letter-spacing:.08em;color:var(--ink-3);
+  border:1px solid var(--hair);border-radius:999px;padding:1px 7px 2px;
+}
+.tb-right{margin-left:auto;display:flex;align-items:center;height:100%}
+.swatches{display:flex;align-items:center;gap:7px;padding:0 14px}
+.sw{width:11px;height:11px;border-radius:999px;border:1px solid rgba(0,0,0,.14);position:relative;padding:0}
+.sw.on::after{content:"";position:absolute;inset:-4px;border:1px solid var(--ink-3);border-radius:999px;opacity:.55}
+.tb-btn{width:38px;height:38px;display:grid;place-items:center;color:var(--ink-2)}
+.tb-btn:hover{background:var(--hover)}
+.wbtn{width:46px;height:38px;display:grid;place-items:center;color:var(--ink-2)}
+.wbtn:hover{background:var(--hover)}
+.wbtn.close:hover{background:#C0453C;color:#fff}
+
+/* ── 三栏 ───────────────────────────────────────────────────── */
+.shell{flex:1;display:grid;grid-template-columns:236px minmax(0,1fr);min-height:0}
+.shell.has-detail{grid-template-columns:236px minmax(0,1fr) 364px}
+
+/* ── 侧栏 ───────────────────────────────────────────────────── */
+.rail{display:flex;flex-direction:column;padding:14px 10px 8px;min-height:0;user-select:none}
+.nav-item{
+  display:flex;align-items:center;gap:10px;height:32px;padding:0 10px;border-radius:var(--r-ctrl);
+  color:var(--ink-2);font-size:13.5px;cursor:pointer;transition:background .12s var(--ease)
+}
+.nav-item:hover{background:var(--hover)}
+.nav-item.on{background:var(--panel-2);color:var(--ink-1);font-weight:600}
+.nav-item .ic{color:var(--ink-3)}
+.nav-item.on .ic{color:var(--ink-2)}
+.nav-item .n{margin-left:auto;font-family:var(--num);font-size:11.5px;color:var(--ink-3);font-variant-numeric:tabular-nums}
+.sec-label{
+  margin:20px 10px 6px;font-size:10.5px;letter-spacing:.14em;color:var(--ink-3);
+  display:flex;align-items:center;
+}
+.sec-label .plus{margin-left:auto;width:18px;height:18px;display:grid;place-items:center;border-radius:4px;color:var(--ink-3)}
+.sec-label .plus:hover{background:var(--hover);color:var(--ink-1)}
+.dot{width:6px;height:6px;border-radius:999px;background:var(--ink-3);opacity:.5;flex:none}
+.rail-foot{margin-top:auto;padding-top:10px;border-top:1px solid var(--hair)}
+
+/* ── 主区 ───────────────────────────────────────────────────── */
+.main{background:var(--bg);border-left:1px solid var(--hair);display:flex;flex-direction:column;min-width:0;min-height:0}
+.pagehead{display:flex;align-items:flex-end;gap:12px;padding:22px 32px 0}
+.pagehead h1{font-size:27px;line-height:1.15;font-weight:600;letter-spacing:0;margin:0}
+.pagehead .sub{font-size:12.5px;color:var(--ink-3);padding-bottom:3px;font-variant-numeric:tabular-nums}
+.head-right{margin-left:auto;display:flex;align-items:center;gap:12px;padding-bottom:2px}
+.head-stat{font-size:11.5px;color:var(--ink-3)}
+.head-stat b{font-weight:600;color:var(--ink-2);font-variant-numeric:tabular-nums}
+.head-stat .od{color:var(--down)}
+
+/* 快速添加：这是产品的核心入口，给足面积 */
+.qa{
+  margin:16px 32px 0;border:1px solid var(--border);border-radius:10px;background:var(--bg);
+  transition:border-color .16s var(--ease),box-shadow .16s var(--ease);
+}
+.qa.focus{border-color:var(--accent);box-shadow:0 0 0 3px var(--accent-soft)}
+.qa-row{display:flex;align-items:center;padding:3px 6px}
+.qa .kbd{
+  font-family:var(--num);font-size:10.5px;letter-spacing:.04em;color:var(--ink-3);
+  border:1px solid var(--hair);border-radius:4px;padding:2px 6px;margin-right:6px;flex:none
+}
+.chips{display:flex;align-items:center;gap:6px;padding:0 12px 9px;flex-wrap:wrap}
+.chip{
+  display:inline-flex;align-items:center;gap:4px;height:23px;padding:0 9px;border-radius:999px;
+  font-size:11.5px;white-space:nowrap
+}
+.chip .ic{width:12px;height:12px}
+.chip.date{background:var(--accent-soft);color:var(--accent)}
+.chip.rep{background:var(--panel-2);color:var(--ink-2)}
+.chip.pr{background:rgba(183,122,22,.12);color:var(--warn)}
+.chip-hint{font-size:11px;color:var(--ink-3);margin-left:auto}
+
+/* 列表 + 时间轴 */
+.list{flex:1;overflow:auto;padding:0 32px 30px;min-height:0}
+.list::-webkit-scrollbar{width:10px}
+.list::-webkit-scrollbar-thumb{background:var(--hair);border-radius:999px;border:3px solid var(--bg)}
+.rows-wrap{position:relative;padding-top:8px}
+.rows-wrap::before{
+  content:"";position:absolute;left:76px;top:14px;bottom:8px;width:1px;background:var(--hair);z-index:2;pointer-events:none
+}
+.group{display:flex;align-items:center;gap:8px;height:36px;margin-top:10px;padding-left:92px}
+.group .lab{font-size:10.5px;letter-spacing:.14em;color:var(--ink-3)}
+.group .cnt{font-family:var(--num);font-size:10.5px;color:var(--ink-3);font-variant-numeric:tabular-nums}
+.group .cnt.od{color:var(--down)}
+
+.row{
+  display:grid;grid-template-columns:92px minmax(0,1fr) 78px;align-items:center;
+  height:58px;border-radius:var(--r-row);position:relative;cursor:pointer;
+  transition:background .12s var(--ease)
+}
+.row:hover{background:var(--hover)}
+.row.on{background:var(--panel-2)}
+.row::before{
+  content:"";position:absolute;left:66px;top:50%;width:20px;height:1px;background:var(--tick)
+}
+.row .time{
+  font-family:var(--num);font-size:13.5px;font-variant-numeric:tabular-nums;
+  color:var(--ink-2);text-align:right;padding-right:26px;letter-spacing:.01em
+}
+.row .time.past{color:var(--down)}
+.row .time.empty{color:transparent}
+.row .title{
+  font-size:14.5px;color:var(--ink-1);font-weight:500;
+  white-space:nowrap;overflow:hidden;text-overflow:ellipsis;padding-right:12px
+}
+.row .meta{
+  display:flex;align-items:center;gap:6px;margin-top:1px;
+  font-size:11.5px;color:var(--ink-3);white-space:nowrap;overflow:hidden
+}
+.row .meta .flag{width:11px;height:11px;color:var(--warn);flex:none}
+.row .meta .flag.hi{color:var(--down)}
+.row .meta .sep{opacity:.5}
+.row.done .title{color:var(--ink-3);text-decoration:line-through;text-decoration-thickness:1px}
+.row.done .time{color:var(--ink-3)}
+.acts{display:flex;align-items:center;justify-content:flex-end;gap:4px;padding-right:2px}
+.more{width:26px;height:26px;border-radius:5px;display:grid;place-items:center;color:var(--ink-3);opacity:0;transition:opacity .12s}
+.row:hover .more{opacity:1}
+.more:hover{background:var(--hair);color:var(--ink-1)}
+
+/* 现在这一刻 */
+.now{display:grid;grid-template-columns:92px 1fr;align-items:center;height:30px;position:relative}
+.now .t{font-family:var(--num);font-size:12px;font-weight:600;color:var(--accent);text-align:right;padding-right:26px;font-variant-numeric:tabular-nums}
+.now .line{height:1.5px;background:var(--accent);opacity:.65;position:relative;margin-left:-16px}
+.now .line::before{
+  content:"";position:absolute;left:-3px;top:-2.5px;width:6px;height:6px;border-radius:999px;background:var(--accent)
+}
+.now .tag{
+  position:absolute;left:22px;top:50%;transform:translateY(-50%);
+  background:var(--bg);color:var(--accent);font-size:9.5px;letter-spacing:.16em;padding:0 7px
+}
+/* ── 详情面板 ───────────────────────────────────────────────── */
+.detail{width:364px;background:var(--bg);border-left:1px solid var(--hair);display:flex;flex-direction:column;min-height:0}
+.detail-h{height:52px;flex:none;display:flex;align-items:center;padding:0 14px 0 20px;border-bottom:1px solid var(--hair)}
+.detail-h h2{margin:0;font-size:12.5px;font-weight:600;letter-spacing:.04em;color:var(--ink-2)}
+.icbtn{width:28px;height:28px;border-radius:5px;display:grid;place-items:center;color:var(--ink-3);margin-left:auto}
+.icbtn:hover{background:var(--hover);color:var(--ink-1)}
+.detail-b{flex:1;overflow:auto;padding:14px 20px 10px;min-height:0}
+.detail-b::-webkit-scrollbar{width:8px}
+.detail-b::-webkit-scrollbar-thumb{background:var(--hair);border-radius:999px}
+.d-title{font-size:17px;font-weight:600}
+.d-title .n-input__input-el{font-size:17px;font-weight:600;height:26px}
+.d-meta{display:flex;align-items:center;gap:10px;margin:2px 0 0;padding-bottom:12px;border-bottom:1px solid var(--hair-2);font-size:11px;color:var(--ink-3)}
+.d-meta .sp{margin-left:auto}
+.f-row{
+  display:grid;grid-template-columns:52px minmax(0,1fr);align-items:center;
+  min-height:46px;border-top:1px solid var(--hair-2)
+}
+.f-row .k{font-size:11.5px;color:var(--ink-3)}
+
+/* 字段按钮：长得像输入框，点开是浮层 */
+.field-btn{
+  display:flex;align-items:center;justify-content:space-between;gap:8px;width:100%;
+  height:28px;padding:0 7px 0 10px;border:1px solid var(--border);border-radius:6px;
+  background:var(--bg);font-size:12.5px;color:var(--ink-1);text-align:left;
+  transition:border-color .12s var(--ease)
+}
+.field-btn:hover{border-color:var(--ink-3)}
+.field-btn.on{border-color:var(--accent);box-shadow:0 0 0 2px var(--accent-soft)}
+.fb-val{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+
+/* 提醒设置浮层 */
+.remind-pop{
+  width:300px;padding:14px 14px 12px;background:var(--bg);
+  border:1px solid var(--border);border-radius:10px;box-shadow:var(--shadow-float)
+}
+.rp-h{font-size:12.5px;font-weight:600;color:var(--ink-1);margin-bottom:10px}
+.rp-chips{display:flex;flex-wrap:wrap;gap:6px}
+.rp-chips button{
+  height:26px;padding:0 10px;border-radius:999px;font-size:12px;color:var(--ink-2);
+  background:var(--panel-2);transition:background .12s,color .12s
+}
+.rp-chips button:hover{background:var(--hair)}
+.rp-chips button.on{background:var(--accent-soft);color:var(--accent);font-weight:500}
+.rp-sep{height:1px;background:var(--hair);margin:12px -14px}
+.rp-row{display:flex;align-items:center;gap:8px;margin:8px 0}
+.rp-row.dim{opacity:.4;pointer-events:none}
+.rp-lab{font-size:12px;color:var(--ink-3)}
+.rp-hint{font-size:11px;color:var(--ink-3);margin-top:9px;line-height:1.55}
+.f-notes{padding-top:12px}
+.f-notes .k{font-size:11.5px;color:var(--ink-3);display:block;margin-bottom:2px}
+.detail-f{
+  flex:none;display:flex;align-items:center;gap:8px;padding:11px 16px 11px 20px;
+  border-top:1px solid var(--hair)
+}
+.detail-f .note{font-size:10.5px;color:var(--ink-3);margin-right:auto;white-space:nowrap}
+
+/* ── 提醒卡片 ───────────────────────────────────────────────── */
+.reminder{
+  position:fixed;right:24px;bottom:24px;width:338px;z-index:40;
+  background:var(--bg);border:1px solid var(--border);border-radius:var(--r-panel);
+  box-shadow:var(--shadow-float);padding:13px 16px 14px;
+  animation:rise .22s var(--ease) both
+}
+@keyframes rise{from{opacity:0;transform:translateY(10px) scale(.99)}to{opacity:1;transform:none}}
+.r-top{display:flex;align-items:center;gap:7px;margin-bottom:7px}
+.r-dot{width:5px;height:5px;border-radius:999px;background:var(--accent);flex:none}
+.r-lab{font-size:10px;letter-spacing:.14em;color:var(--accent)}
+.r-lab.late{color:var(--down)}
+.r-dot.late{background:var(--down)}
+.r-top .icbtn{margin-left:auto;width:22px;height:22px}
+.r-title{font-size:15px;font-weight:600;line-height:1.4}
+.r-meta{font-size:11.5px;color:var(--ink-3);margin-top:2px}
+.r-acts{display:flex;align-items:center;gap:8px;margin-top:12px}
+.r-btn{
+  display:inline-flex;align-items:center;height:28px;padding:0 11px;border-radius:6px;
+  background:var(--panel-2);color:var(--ink-2);font-size:12.5px;font-weight:500;
+  transition:background .12s var(--ease)
+}
+.r-btn:hover{background:var(--hover)}
+.r-btn.on{background:var(--hover);color:var(--ink-1)}
+.r-link{
+  margin-left:auto;display:inline-flex;align-items:center;height:28px;padding:0 10px;border-radius:6px;
+  border:1px solid var(--border);font-size:12.5px;color:var(--ink-2);
+  transition:border-color .12s,color .12s,background .12s
+}
+.r-link:hover{border-color:var(--ink-3);color:var(--ink-1)}
+.r-link.on{border-color:var(--accent);color:var(--accent);background:var(--accent-soft)}
+
+/* 稍后菜单：向上弹出，因为卡片贴屏幕底 */
+.r-menu{
+  position:absolute;left:56px;bottom:calc(100% + 8px);width:212px;padding:5px;z-index:5;
+  background:var(--bg);border:1px solid var(--border);border-radius:10px;box-shadow:var(--shadow-float)
+}
+.r-menu button{
+  display:block;width:100%;text-align:left;height:30px;padding:0 10px;border-radius:5px;
+  font-size:12.5px;color:var(--ink-2)
+}
+.r-menu button:hover{background:var(--hover);color:var(--ink-1)}
+.rm-sep{height:1px;background:var(--hair);margin:4px 6px}
+
+/* 提醒里直接改日期时间 */
+.r-resched{margin-top:10px;padding-top:10px;border-top:1px solid var(--hair)}
+.rr-row{display:flex;gap:8px}
+.rr-acts{display:flex;align-items:center;justify-content:flex-end;gap:10px;margin-top:8px}
+.rr-cancel{font-size:12.5px;color:var(--ink-3);padding:0 8px;height:28px;border-radius:6px}
+.rr-cancel:hover{color:var(--ink-1);background:var(--hover)}
+
+/* ── 空 / 加载 / 异常 ───────────────────────────────────────── */
+.state-wrap{flex:1;display:flex;align-items:center;justify-content:center;padding:40px}
+.state-box{max-width:340px;text-align:center}
+.state-box h3{margin:0 0 6px;font-size:15px;font-weight:600}
+.state-box p{margin:0 0 14px;font-size:12.5px;color:var(--ink-3);line-height:1.7}
+.state-box .path{
+  font-family:"Cascadia Mono",Consolas,monospace;font-size:11px;color:var(--ink-2);
+  background:var(--panel-2);border-radius:5px;padding:3px 7px;display:inline-block;margin-bottom:14px
+}
+.skel-row{display:grid;grid-template-columns:92px minmax(0,1fr);align-items:center;height:58px}
+.skel-row .s-t{width:32px;height:10px;justify-self:end;margin-right:26px}
+.s-body{display:flex;flex-direction:column;gap:8px;min-width:0}
+.s-body .s-a{height:11px}
+.s-body .s-b{height:8px}
+.loading{padding:24px 32px}
+.empty-mark{display:block;margin:0 auto 14px}
+.empty-t{margin:0 0 6px;font-size:15px;font-weight:600;color:var(--ink-1)}
+.empty-s{margin:0 0 16px;font-size:12px;color:var(--ink-3)}
+.empty-s b{font-weight:600;color:var(--ink-2)}
+.skel{height:11px;border-radius:999px;background:var(--panel-2);position:relative;overflow:hidden}
+.skel::after{
+  content:"";position:absolute;inset:0;transform:translateX(-100%);
+  background:linear-gradient(90deg,transparent,var(--hover),transparent);
+  animation:shimmer 1.4s infinite
+}
+@keyframes shimmer{to{transform:translateX(100%)}}
+
+/* ── 完成提示 ───────────────────────────────────────────────── */
+.toast{
+  position:fixed;left:50%;bottom:56px;transform:translateX(-50%);z-index:50;
+  background:var(--ink-1);color:var(--bg);font-size:12px;padding:7px 14px;border-radius:999px;
+  box-shadow:var(--shadow-float);animation:rise .2s var(--ease) both
+}
+.toast :deep(svg){vertical-align:-2px;margin-right:5px}
+
+/* ── 预览条（仅用于本稿，截图时自动隐藏）───────────────────── */
+.reviewbar{
+  position:fixed;left:50%;bottom:14px;transform:translateX(-50%);z-index:60;
+  display:flex;align-items:center;gap:2px;padding:4px;border-radius:999px;
+  background:rgba(15,35,34,.92);color:#EAF2F0;backdrop-filter:blur(8px)
+}
+.reviewbar .rb-lab{font-size:10px;letter-spacing:.1em;opacity:.55;padding:0 8px 0 10px}
+.reviewbar button{
+  height:24px;padding:0 10px;border-radius:999px;font-size:11px;color:rgba(234,242,240,.72)
+}
+.reviewbar button:hover{background:rgba(255,255,255,.08);color:#fff}
+.reviewbar button.on{background:rgba(255,255,255,.16);color:#fff}
+body.capturing .reviewbar{display:none}
+
+@media (prefers-reduced-motion:reduce){
+  *{animation:none!important;transition:none!important}
+}
+</style>
+</head>
+<body>
+<div id="app">
+  <n-config-provider :theme="dark ? darkTheme : null" :theme-overrides="overrides" :locale="zhCN" :date-locale="dateZhCN">
+    <n-message-provider>
+      <div class="win" :style="vars">
+
+        <!-- 标题栏：桌面应用的一层，窗口按钮是自定义的 -->
+        <header class="titlebar">
+          <div class="brand">
+            <span class="mark" v-html="ic('check')"></span>
+            <span>轻待办</span>
+            <span class="tag-local">本地</span>
+          </div>
+          <div class="tb-right">
+            <div class="swatches">
+              <button v-for="k in accentKeys" :key="k" class="sw" :class="{on:accent===k}"
+                      :style="{background: ACCENTS[k].light}" :title="'配色 ' + ACCENTS[k].name"
+                      @click="accent = k"></button>
+            </div>
+            <button class="wbtn" title="最小化"><svg width="10" height="1" viewBox="0 0 10 1"><rect width="10" height="1" fill="currentColor"/></svg></button>
+            <button class="wbtn" title="最大化"><svg width="10" height="10" viewBox="0 0 10 10"><rect x=".5" y=".5" width="9" height="9" fill="none" stroke="currentColor"/></svg></button>
+            <button class="wbtn close" title="关闭"><svg width="10" height="10" viewBox="0 0 10 10"><path d="M1 1l8 8M9 1l-8 8" stroke="currentColor" stroke-width="1.2"/></svg></button>
+          </div>
+        </header>
+
+        <div class="shell" :class="{'has-detail': panelOpen}">
+
+          <!-- 侧栏 -->
+          <aside class="rail">
+            <div v-for="n in nav" :key="n.id" class="nav-item" :class="{on:view===n.id}" @click="switchView(n.id)">
+              <span class="ic" v-html="ic(n.icon)"></span>
+              <span>{{ n.label }}</span>
+              <span class="n">{{ counts[n.id] }}</span>
+            </div>
+
+            <div class="sec-label">
+              <span>我的清单</span>
+              <button class="plus" title="新建清单"><span class="ic" style="width:12px;height:12px" v-html="ic('plus')"></span></button>
+            </div>
+            <div v-for="l in lists" :key="l.name" class="nav-item" @click="view='today'">
+              <span class="dot"></span>
+              <span>{{ l.name }}</span>
+              <span class="n">{{ l.count }}</span>
+            </div>
+
+            <div class="rail-foot">
+              <div class="nav-item" @click="toastMsg('设置页还没画，先看主界面')">
+                <span class="ic" v-html="ic('gear')"></span>
+                <span>设置</span>
+                <span class="n">Ctrl ,</span>
+              </div>
+            </div>
+          </aside>
+
+          <!-- 主区 -->
+          <main class="main">
+            <div class="pagehead">
+              <h1>{{ title }}</h1>
+              <span class="sub">{{ subtitle }}</span>
+              <div class="head-right">
+                <span class="head-stat" v-if="state==='loading'">读取中…</span>
+                <span class="head-stat" v-else-if="state==='empty'">还没有任务</span>
+                <span class="head-stat" v-else-if="view==='today'">
+                  <b>{{ counts.today }}</b> 项未完成
+                  <span v-if="overdueCount">· <span class="od">{{ overdueCount }} 项已逾期</span></span>
+                </span>
+                <span class="head-stat" v-else>{{ counts[view] }} 项</span>
+                <n-button quaternary circle size="small" @click="toastMsg('搜索：Ctrl + F')">
+                  <template #icon><span class="ic" v-html="ic('magnifying-glass')"></span></template>
+                </n-button>
+              </div>
+            </div>
+
+            <!-- 快速添加 -->
+            <div class="qa" :class="{focus:qaFocus}" v-if="view!=='done'">
+              <div class="qa-row">
+                <n-input v-model:value="quick" size="large" :bordered="false"
+                         placeholder="记一件事，比如「十点开会」"
+                         @focus="qaFocus=true" @blur="qaFocus=false"
+                         @keyup.enter="addTask"></n-input>
+                <span class="kbd">回车</span>
+              </div>
+              <div class="chips" v-if="parsed.length">
+                <span v-for="(p,i) in parsed" :key="i" class="chip" :class="p.kind">
+                  <span class="ic" v-html="ic(p.icon)"></span>{{ p.text }}
+                </span>
+                <span class="chip-hint">回车添加</span>
+              </div>
+            </div>
+
+            <!-- 列表 -->
+            <div class="list" v-if="['data','reminder','late','snooze','reschedule','parse','remind-set'].includes(state)">
+              <div class="rows-wrap">
+                <template v-for="g in groups" :key="g.key">
+                  <div class="group">
+                    <span class="lab">{{ g.label }}</span>
+                    <span class="cnt" :class="{od:g.tone==='down'}">{{ g.items.filter(i=>!i.__now).length }}</span>
+                  </div>
+                  <template v-for="it in g.items" :key="it.__now ? 'now' : it.id">
+                    <div class="now" v-if="it.__now">
+                      <div class="t">{{ NOW }}</div>
+                      <div class="line"><span class="tag">现在</span></div>
+                    </div>
+                    <div v-else class="row" :class="{done:it.done,on:selectedId===it.id}" @click="select(it)">
+                      <div class="time" :class="{past:isOverdue(it),empty:!it.time}">{{ it.time || '' }}</div>
+                      <div>
+                        <div class="title">{{ it.title }}</div>
+                        <div class="meta">
+                          <span class="ic flag" :class="{hi:it.pr===3}" v-if="it.pr>=2" v-html="ic('flag')"></span>
+                          <span>{{ it.list }}</span>
+                          <template v-if="it.repeat && it.repeat!=='none'"><span class="sep">·</span><span>{{ it.repeat }}</span></template>
+                          <template v-if="it.defer"><span class="sep">·</span><span>已延期 {{ it.defer }} 次 · 原定 {{ it.orig }}</span></template>
+                        </div>
+                      </div>
+                      <div class="acts">
+                        <span @click.stop>
+                          <n-checkbox :checked="it.done" @update:checked="v=>toggle(it,v)"></n-checkbox>
+                        </span>
+                        <button class="more" @click.stop="toastMsg('右键菜单：改日期 / 稍后提醒 / 删除')">
+                          <span class="ic" style="width:15px;height:15px" v-html="ic('dots-three')"></span>
+                        </button>
+                      </div>
+                    </div>
+                  </template>
+                </template>
+              </div>
+            </div>
+
+            <!-- 空 -->
+            <div class="state-wrap" v-if="state==='empty'">
+              <div class="state-box">
+                <svg class="empty-mark" width="96" height="60" viewBox="0 0 96 60" fill="none" aria-hidden="true">
+                  <path d="M48 5V55" stroke="var(--tick)" stroke-width="1"/>
+                  <path d="M36 15H60M33 30H54M38 45H58" stroke="var(--ink-3)" stroke-opacity=".7" stroke-width="1" stroke-linecap="round"/>
+                </svg>
+                <p class="empty-t">今天没有任务</p>
+                <p class="empty-s">按 <b>Ctrl+N</b> 随手记一件，或者就让它空着。</p>
+                <n-button size="small" type="primary" @click="state='data'">记一件</n-button>
+              </div>
+            </div>
+
+            <!-- 加载 -->
+            <div class="loading" v-if="state==='loading'">
+              <div class="skel-row" v-for="i in 9" :key="i">
+                <div class="skel s-t"></div>
+                <div class="s-body">
+                  <div class="skel s-a" :style="{width:(44+(i*7)%28)+'%'}"></div>
+                  <div class="skel s-b" :style="{width:(16+(i*5)%12)+'%'}"></div>
+                </div>
+              </div>
+            </div>
+
+            <!-- 异常 -->
+            <div class="state-wrap" v-if="state==='error'">
+              <div class="state-box">
+                <h3>读不到任务库</h3>
+                <p>数据库文件被其他程序占用，或磁盘不可写。<br>你的任务没有丢，修好后点重试即可。</p>
+                <div class="path">D:\code\todo\data\todo.db</div>
+                <div style="display:flex;gap:8px;justify-content:center">
+                  <n-button size="small" @click="toastMsg('日志：data/app.log')">看日志</n-button>
+                  <n-button size="small" type="primary" @click="state='data'">重试</n-button>
+                </div>
+              </div>
+            </div>
+          </main>
+
+          <!-- 详情 -->
+          <aside class="detail" v-if="panelOpen && sel">
+            <header class="detail-h">
+              <h2>任务详情</h2>
+              <button class="icbtn" @click="selectedId=null"><span class="ic" v-html="ic('x')"></span></button>
+            </header>
+            <div class="detail-b">
+              <n-input v-model:value="sel.title" :bordered="false" size="large" class="d-title" placeholder="任务标题"></n-input>
+              <div class="d-meta">
+                <n-checkbox :checked="sel.done" @update:checked="v=>toggle(sel,v)">
+                  {{ sel.done ? '已完成' : '未完成' }}
+                </n-checkbox>
+                <span class="sp"></span>
+                <span>创建于 12-01</span>
+              </div>
+
+              <div class="f-row">
+                <span class="k">日期</span>
+                <n-date-picker v-model:formatted-value="sel.dateText" type="date" size="small"
+                               value-format="yyyy-MM-dd" :show-icon="false" style="width:100%"></n-date-picker>
+              </div>
+              <div class="f-row">
+                <span class="k">时间</span>
+                <n-time-picker v-model:formatted-value="sel.time" format="HH:mm" size="small"
+                               :show-icon="false" style="width:100%"></n-time-picker>
+              </div>
+              <div class="f-row">
+                <span class="k">提醒</span>
+                <n-popover :show="remindOpen" trigger="manual" placement="left-start" :show-arrow="false" raw>
+                  <template #trigger>
+                    <button class="field-btn" :class="{on:remindOpen}" @click="remindOpen=!remindOpen">
+                      <span class="fb-val">{{ sel.remind }}</span>
+                      <span class="ic" style="width:12px;height:12px;color:var(--ink-3)" v-html="ic('caret-down')"></span>
+                    </button>
+                  </template>
+                  <div class="remind-pop">
+                    <div class="rp-h">提醒</div>
+                    <div class="rp-chips">
+                      <button v-for="o in remindChoices" :key="o" :class="{on:sel.remind===o}"
+                              @click="sel.remind=o">{{ o }}</button>
+                    </div>
+                    <div class="rp-sep"></div>
+                    <div class="rp-row">
+                      <span class="rp-lab">过期没做完</span>
+                      <n-switch v-model:value="nagOn" size="small" style="margin-left:auto"></n-switch>
+                    </div>
+                    <div class="rp-row" :class="{dim:!nagOn}">
+                      <span class="rp-lab">每隔</span>
+                      <n-select v-model:value="nagEvery" :options="nagOpts" size="tiny" style="width:88px"></n-select>
+                      <span class="rp-lab">再提醒一次</span>
+                    </div>
+                    <div class="rp-sep"></div>
+                    <div class="rp-lab" style="margin-bottom:8px">卡片上的「稍后」档位</div>
+                    <div class="rp-chips">
+                      <button v-for="m in snoozeAll" :key="m" :class="{on:snoozeSet.includes(m)}"
+                              @click="toggleSnooze(m)">{{ m }} 分钟</button>
+                    </div>
+                    <div class="rp-hint">提醒响起时按这些档位排，第一个是主按钮。</div>
+                  </div>
+                </n-popover>
+              </div>
+              <div class="f-row">
+                <span class="k">重复</span>
+                <n-select v-model:value="sel.repeatRule" :options="repeatOpts" size="small" style="width:100%"></n-select>
+              </div>
+              <div class="f-row">
+                <span class="k">优先级</span>
+                <n-select v-model:value="sel.pr" :options="prOpts" size="small" style="width:100%"></n-select>
+              </div>
+              <div class="f-row">
+                <span class="k">清单</span>
+                <n-select v-model:value="sel.list" :options="listOpts" size="small" style="width:100%"></n-select>
+              </div>
+
+              <div class="f-notes">
+                <span class="k">备注</span>
+                <n-input v-model:value="sel.notes" type="textarea" :bordered="false"
+                         :autosize="{minRows:2,maxRows:5}" placeholder="补充说明、链接、材料清单…"></n-input>
+              </div>
+            </div>
+            <footer class="detail-f">
+              <span class="note" v-if="sel.defer">已延期 {{ sel.defer }} 次 · 原定 {{ sel.orig }}</span>
+              <n-button quaternary size="small" @click="selectedId=null">取消</n-button>
+              <n-button type="primary" size="small" @click="save">保存</n-button>
+            </footer>
+          </aside>
+        </div>
+
+        <!-- 提醒卡片（正式版是独立置顶小窗） -->
+        <div class="reminder" v-if="reminderVisible">
+          <div class="r-top">
+            <span class="r-dot" :class="{late:lateNag}"></span>
+            <span class="r-lab" v-if="!lateNag">提醒 · 现在</span>
+            <span class="r-lab late" v-else>再次提醒 · 已逾期 12 分钟</span>
+            <button class="icbtn" @click="closeReminder"><span class="ic" style="width:13px;height:13px" v-html="ic('x')"></span></button>
+          </div>
+          <div class="r-title">和设计对 v2 的界面稿</div>
+          <div class="r-meta">原定 14:00 · 工作 · 提前 15 分钟</div>
+
+          <div class="r-acts">
+            <n-button type="primary" size="small" @click="finishReminder">完成</n-button>
+            <button class="r-btn" :class="{on:snoozeOpen}" @click="snoozeOpen=!snoozeOpen">
+              稍后 {{ snoozeSet[0] }} 分钟
+              <span class="ic" style="width:11px;height:11px;margin-left:4px" v-html="ic('caret-down')"></span>
+            </button>
+            <button class="r-link" :class="{on:reschedOpen}" @click="reschedOpen=!reschedOpen">
+              <span class="ic" style="width:12px;height:12px;margin-right:4px;vertical-align:-2px" v-html="ic('clock')"></span>改时间
+            </button>
+          </div>
+
+          <!-- 稍后菜单：固定档位 + 顺延到明天/今晚 -->
+          <div class="r-menu" v-if="snoozeOpen">
+            <button v-for="m in snoozeSet" :key="m" @click="snoozeTo(m)">{{ m }} 分钟后</button>
+            <div class="rm-sep"></div>
+            <button @click="snoozeTo('今晚 20:00')">今晚 20:00</button>
+            <button @click="snoozeTo('明天 09:00')">明天 09:00</button>
+            <button @click="snoozeTo('下周一 09:00')">下周一 09:00</button>
+            <div class="rm-sep"></div>
+            <button @click="reschedOpen=true;snoozeOpen=false">自定义时间…</button>
+          </div>
+
+          <!-- 直接改任务时间/日期 -->
+          <div class="r-resched" v-if="reschedOpen">
+            <div class="rr-row">
+              <n-date-picker v-model:formatted-value="reschedDate" type="date" size="small"
+                             value-format="yyyy-MM-dd" format="M月d日" :show-icon="false" style="flex:1"></n-date-picker>
+              <n-time-picker v-model:formatted-value="reschedTime" format="HH:mm" size="small"
+                             :show-icon="false" style="width:98px"></n-time-picker>
+            </div>
+            <div class="rr-acts">
+              <button class="rr-cancel" @click="reschedOpen=false">取消</button>
+              <n-button size="small" type="primary" @click="applyResched">改到 {{ reschedTime }}</n-button>
+            </div>
+          </div>
+        </div>
+
+        <!-- 完成提示 -->
+        <div class="toast" v-if="toast">
+          <span class="ic" style="width:13px;height:13px;display:inline-flex;vertical-align:-2px;margin-right:5px" v-html="ic('check')"></span>
+          {{ toast }}
+        </div>
+
+        <!-- 预览条 -->
+        <div class="reviewbar">
+          <span class="rb-lab">预览</span>
+          <button v-for="s in captures" :key="s.id" :class="{on:state===s.id}" @click="setState(s.id)">{{ s.label }}</button>
+        </div>
+      </div>
+    </n-message-provider>
+  </n-config-provider>
+</div>
+
+<script src="https://unpkg.com/vue@3/dist/vue.global.prod.js"></script>
+<script src="https://unpkg.com/naive-ui@2/dist/index.js"></script>
+<script>
+const { createApp, ref, reactive, computed, watch, watchEffect } = Vue;
+const { zhCN, dateZhCN, darkTheme } = naive;
+
+/* ── 图标（Phosphor，regular 单一字重）───────────────────────── */
+const PATHS = {
+  sun:'<path d="M120,40V16a8,8,0,0,1,16,0V40a8,8,0,0,1-16,0Zm72,88a64,64,0,1,1-64-64A64.07,64.07,0,0,1,192,128Zm-16,0a48,48,0,1,0-48,48A48.05,48.05,0,0,0,176,128ZM58.34,69.66A8,8,0,0,0,69.66,58.34l-16-16A8,8,0,0,0,42.34,53.66Zm0,116.68-16,16a8,8,0,0,0,11.32,11.32l16-16a8,8,0,0,0-11.32-11.32ZM192,72a8,8,0,0,0,5.66-2.34l16-16a8,8,0,0,0-11.32-11.32l-16,16A8,8,0,0,0,192,72Zm5.66,114.34a8,8,0,0,0-11.32,11.32l16,16a8,8,0,0,0,11.32-11.32ZM48,128a8,8,0,0,0-8-8H16a8,8,0,0,0,0,16H40A8,8,0,0,0,48,128Zm80,80a8,8,0,0,0-8,8v24a8,8,0,0,0,16,0V216A8,8,0,0,0,128,208Zm112-88H216a8,8,0,0,0,0,16h24a8,8,0,0,0,0-16Z"/>',
+  calendar:'<path d="M208,32H184V24a8,8,0,0,0-16,0v8H88V24a8,8,0,0,0-16,0v8H48A16,16,0,0,0,32,48V208a16,16,0,0,0,16,16H208a16,16,0,0,0,16-16V48A16,16,0,0,0,208,32ZM72,48v8a8,8,0,0,0,16,0V48h80v8a8,8,0,0,0,16,0V48h24V80H48V48ZM208,208H48V96H208V208Z"/>',
+  gear:'<path d="M128,80a48,48,0,1,0,48,48A48.05,48.05,0,0,0,128,80Zm0,80a32,32,0,1,1,32-32A32,32,0,0,1,128,160Zm88-29.84q.06-2.16,0-4.32l14.92-18.64a8,8,0,0,0,1.48-7.06,107.21,107.21,0,0,0-10.88-26.25,8,8,0,0,0-6-3.93l-23.72-2.64q-1.48-1.56-3-3L186,40.54a8,8,0,0,0-3.94-6,107.71,107.71,0,0,0-26.25-10.87,8,8,0,0,0-7.06,1.49L130.16,40Q128,40,125.84,40L107.2,25.11a8,8,0,0,0-7.06-1.48A107.6,107.6,0,0,0,73.89,34.51a8,8,0,0,0-3.93,6L67.32,64.27q-1.56,1.49-3,3L40.54,70a8,8,0,0,0-6,3.94,107.71,107.71,0,0,0-10.87,26.25,8,8,0,0,0,1.49,7.06L40,125.84Q40,128,40,130.16L25.11,148.8a8,8,0,0,0-1.48,7.06,107.21,107.21,0,0,0,10.88,26.25,8,8,0,0,0,6,3.93l23.72,2.64q1.49,1.56,3,3L70,215.46a8,8,0,0,0,3.94,6,107.71,107.71,0,0,0,26.25,10.87,8,8,0,0,0,7.06-1.49L125.84,216q2.16.06,4.32,0l18.64,14.92a8,8,0,0,0,7.06,1.48,107.21,107.21,0,0,0,26.25-10.88,8,8,0,0,0,3.93-6l2.64-23.72q1.56-1.48,3-3L215.46,186a8,8,0,0,0,6-3.94,107.71,107.71,0,0,0,10.87-26.25,8,8,0,0,0-1.49-7.06Zm-16.1-6.5a73.93,73.93,0,0,1,0,8.68,8,8,0,0,0,1.74,5.48l14.19,17.73a91.57,91.57,0,0,1-6.23,15L187,173.11a8,8,0,0,0-5.1,2.64,74.11,74.11,0,0,1-6.14,6.14,8,8,0,0,0-2.64,5.1l-2.51,22.58a91.32,91.32,0,0,1-15,6.23l-17.74-14.19a8,8,0,0,0-5-1.75h-.48a73.93,73.93,0,0,1-8.68,0,8,8,0,0,0-5.48,1.74L100.45,215.8a91.57,91.57,0,0,1-15-6.23L82.89,187a8,8,0,0,0-2.64-5.1,74.11,74.11,0,0,1-6.14-6.14,8,8,0,0,0-5.1-2.64L46.43,170.6a91.32,91.32,0,0,1-6.23-15l14.19-17.74a8,8,0,0,0,1.74-5.48,73.93,73.93,0,0,1,0-8.68,8,8,0,0,0-1.74-5.48L40.2,100.45a91.57,91.57,0,0,1,6.23-15L69,82.89a8,8,0,0,0,5.1-2.64,74.11,74.11,0,0,1,6.14-6.14A8,8,0,0,0,82.89,69L85.4,46.43a91.32,91.32,0,0,1,15-6.23l17.74,14.19a8,8,0,0,0,5.48,1.74,73.93,73.93,0,0,1,8.68,0,8,8,0,0,0,5.48-1.74L155.55,40.2a91.57,91.57,0,0,1,15,6.23L173.11,69a8,8,0,0,0,2.64,5.1,74.11,74.11,0,0,1,6.14,6.14,8,8,0,0,0,5.1,2.64l22.58,2.51a91.32,91.32,0,0,1,6.23,15l-14.19,17.74A8,8,0,0,0,199.87,123.66Z"/>',
+  'magnifying-glass':'<path d="M229.66,218.34l-50.07-50.06a88.11,88.11,0,1,0-11.31,11.31l50.06,50.07a8,8,0,0,0,11.32-11.32ZM40,112a72,72,0,1,1,72,72A72.08,72.08,0,0,1,40,112Z"/>',
+  moon:'<path d="M233.54,142.23a8,8,0,0,0-8-2,88.08,88.08,0,0,1-109.8-109.8,8,8,0,0,0-10-10,104.84,104.84,0,0,0-52.91,37A104,104,0,0,0,136,224a103.09,103.09,0,0,0,62.52-20.88,104.84,104.84,0,0,0,37-52.91A8,8,0,0,0,233.54,142.23ZM188.9,190.34A88,88,0,0,1,65.66,67.11a89,89,0,0,1,31.4-26A106,106,0,0,0,96,56,104.11,104.11,0,0,0,200,160a106,106,0,0,0,14.92-1.06A89,89,0,0,1,188.9,190.34Z"/>',
+  x:'<path d="M205.66,194.34a8,8,0,0,1-11.32,11.32L128,139.31,61.66,205.66a8,8,0,0,1-11.32-11.32L116.69,128,50.34,61.66A8,8,0,0,1,61.66,50.34L128,116.69l66.34-66.35a8,8,0,0,1,11.32,11.32L139.31,128Z"/>',
+  flag:'<path d="M42.76,50A8,8,0,0,0,40,56V224a8,8,0,0,0,16,0V179.77c26.79-21.16,49.87-9.75,76.45,3.41,16.4,8.11,34.06,16.85,53,16.85,13.93,0,28.54-4.75,43.82-18a8,8,0,0,0,2.76-6V56A8,8,0,0,0,218.76,50c-28,24.23-51.72,12.49-79.21-1.12C111.07,34.76,78.78,18.79,42.76,50ZM216,172.25c-26.79,21.16-49.87,9.74-76.45-3.41-25-12.35-52.81-26.13-83.55-8.4V59.79c26.79-21.16,49.87-9.75,76.45,3.4,25,12.35,52.82,26.13,83.55,8.4Z"/>',
+  list:'<path d="M224,128a8,8,0,0,1-8,8H40a8,8,0,0,1,0-16H216A8,8,0,0,1,224,128ZM40,72H216a8,8,0,0,0,0-16H40a8,8,0,0,0,0,16ZM216,184H40a8,8,0,0,0,0,16H216a8,8,0,0,0,0-16Z"/>',
+  tray:'<path d="M208,32H48A16,16,0,0,0,32,48V208a16,16,0,0,0,16,16H208a16,16,0,0,0,16-16V48A16,16,0,0,0,208,32Zm0,16V152h-28.7A15.86,15.86,0,0,0,168,156.69L148.69,176H107.31L88,156.69A15.86,15.86,0,0,0,76.69,152H48V48Zm0,160H48V168H76.69L96,187.31A15.86,15.86,0,0,0,107.31,192h41.38A15.86,15.86,0,0,0,160,187.31L179.31,168H208v40Z"/>',
+  'check-circle':'<path d="M173.66,98.34a8,8,0,0,1,0,11.32l-56,56a8,8,0,0,1-11.32,0l-24-24a8,8,0,0,1,11.32-11.32L112,148.69l50.34-50.35A8,8,0,0,1,173.66,98.34ZM232,128A104,104,0,1,1,128,24,104.11,104.11,0,0,1,232,128Zm-16,0a88,88,0,1,0-88,88A88.1,88.1,0,0,0,216,128Z"/>',
+  'dots-three':'<path d="M140,128a12,12,0,1,1-12-12A12,12,0,0,1,140,128Zm56-12a12,12,0,1,0,12,12A12,12,0,0,0,196,116ZM60,116a12,12,0,1,0,12,12A12,12,0,0,0,60,116Z"/>',
+  plus:'<path d="M224,128a8,8,0,0,1-8,8H136v80a8,8,0,0,1-16,0V136H40a8,8,0,0,1,0-16h80V40a8,8,0,0,1,16,0v80h80A8,8,0,0,1,224,128Z"/>',
+  check:'<path d="M229.66,77.66l-128,128a8,8,0,0,1-11.32,0l-56-56a8,8,0,0,1,11.32-11.32L96,188.69,218.34,66.34a8,8,0,0,1,11.32,11.32Z"/>',
+  clock:'<path d="M128,24A104,104,0,1,0,232,128,104.11,104.11,0,0,0,128,24Zm0,192a88,88,0,1,1,88-88A88.1,88.1,0,0,1,128,216Zm64-88a8,8,0,0,1-8,8H128a8,8,0,0,1-8-8V72a8,8,0,0,1,16,0v48h48A8,8,0,0,1,192,128Z"/>',
+  'arrows-clockwise':'<path d="M224,48V96a8,8,0,0,1-8,8H168a8,8,0,0,1,0-16h28.69L182.06,73.37a79.56,79.56,0,0,0-56.13-23.43h-.45A79.52,79.52,0,0,0,69.59,72.71,8,8,0,0,1,58.41,61.27a96,96,0,0,1,135,.79L208,76.69V48a8,8,0,0,1,16,0ZM186.41,183.29a80,80,0,0,1-112.47-.66L59.31,168H88a8,8,0,0,0,0-16H40a8,8,0,0,0-8,8v48a8,8,0,0,0,16,0V179.31l14.63,14.63A95.43,95.43,0,0,0,130,222.06h.53a95.36,95.36,0,0,0,67.07-27.33,8,8,0,0,0-11.18-11.44Z"/>',
+  bell:'<path d="M221.8,175.94C216.25,166.38,208,139.33,208,104a80,80,0,1,0-160,0c0,35.34-8.26,62.38-13.81,71.94A16,16,0,0,0,48,200H88.81a40,40,0,0,0,78.38,0H208a16,16,0,0,0,13.8-24.06ZM128,216a24,24,0,0,1-22.62-16h45.24A24,24,0,0,1,128,216ZM48,184c7.7-13.24,16-43.92,16-80a64,64,0,1,1,128,0c0,36.05,8.28,66.73,16,80Z"/>',
+  'caret-down':'<path d="M213.66,101.66l-80,80a8,8,0,0,1-11.32,0l-80-80A8,8,0,0,1,53.66,90.34L128,164.69l74.34-74.35a8,8,0,0,1,11.32,11.32Z"/>'
+};
+const ic = n => `<svg viewBox="0 0 256 256" fill="currentColor" aria-hidden="true">${PATHS[n]||''}</svg>`;
+
+/* ── 三个配色方向（确认用，选一个后只留一套）───────────────── */
+const ACCENTS = {
+  teal:  {name:'青', light:'#176C6B', hover:'#1C8382', pressed:'#125857', soft:'rgba(23,108,107,.10)',
+          page:'#EDF1F0', dark:'#2FD3C5', softDark:'rgba(47,211,197,.14)', onDark:'#06201E', darkPage:'#0F1716',
+          bg:'#FAFCFB', panel2:'#F2F6F5', rgb:'16,38,38', darkBg:'#16201E', darkPanel2:'#1E2A28'},
+  indigo:{name:'靛', light:'#4A46C9', hover:'#5E5AD8', pressed:'#3B37A6', soft:'rgba(74,70,201,.10)',
+          page:'#EEEFF5', dark:'#7B77F0', softDark:'rgba(123,119,240,.16)', onDark:'#0B0A1E', darkPage:'#121420',
+          bg:'#FBFBFE', panel2:'#F2F2F9', rgb:'26,26,64', darkBg:'#16172A', darkPanel2:'#1F2038'},
+  ink:   {name:'墨', light:'#2B3039', hover:'#3A414D', pressed:'#1F242B', soft:'rgba(43,48,57,.09)',
+          page:'#F1F2F1', dark:'#8E96A3', softDark:'rgba(142,150,163,.16)', onDark:'#0F1216', darkPage:'#121412',
+          bg:'#FCFCFB', panel2:'#F4F4F2', rgb:'32,34,38', darkBg:'#191A1C', darkPanel2:'#232529'}
+};
+
+/* ── 数据（真实语感的示例任务）──────────────────────────────── */
+const NOW = '13:40';
+const RAW = [
+  {id:1, title:'周会 · 需求评审结论同步', time:'09:30', day:'today', list:'工作', pr:3, defer:1, orig:'12-02', dateText:'2026-12-03', remind:'准点', repeatRule:'none', notes:''},
+  {id:2, title:'给房东转房租', time:'11:30', day:'today', list:'生活', pr:2, dateText:'2026-12-03', remind:'提前 15 分钟', repeatRule:'none', notes:''},
+  {id:3, title:'和设计对 v2 的界面稿', time:'14:00', day:'today', list:'工作', pr:3, dateText:'2026-12-03', remind:'提前 15 分钟', repeatRule:'none', notes:'重点看时间轴和详情面板；确认强调色只用在一处。'},
+  {id:4, title:'取体检报告', time:'15:30', day:'today', list:'生活', pr:0, dateText:'2026-12-03', remind:'准点', repeatRule:'none', notes:''},
+  {id:5, title:'交周报', time:'16:00', day:'today', list:'工作', pr:3, dateText:'2026-12-03', remind:'准点', repeatRule:'none', notes:''},
+  {id:6, title:'背单词', time:'20:00', day:'today', list:'学习', pr:0, dateText:'2026-12-03', remind:'准点', repeatRule:'每天', notes:''},
+  {id:7, title:'产品评审 · 上半月排期', time:'10:00', day:'tomorrow', list:'工作', pr:3, dateText:'2026-12-04', remind:'提前 15 分钟', repeatRule:'none', notes:''},
+  {id:8, title:'瑜伽课', time:'19:00', day:'tomorrow', list:'生活', pr:0, dateText:'2026-12-04', remind:'提前 30 分钟', repeatRule:'每周', notes:''},
+  {id:9, title:'周复盘', time:'15:00', day:'1205', list:'工作', pr:2, dateText:'2026-12-05', remind:'准点', repeatRule:'每周', notes:''},
+  {id:10, title:'买牛奶', time:'', day:'none', list:'生活', pr:0, dateText:'', remind:'不提醒', repeatRule:'none', notes:''},
+  {id:11, title:'给妈妈打电话', time:'', day:'none', list:'生活', pr:0, dateText:'', remind:'不提醒', repeatRule:'none', notes:''},
+  {id:12, title:'订春节回家的票', time:'', day:'none', list:'生活', pr:2, dateText:'', remind:'不提醒', repeatRule:'none', notes:''},
+  {id:13, title:'晨跑 3 公里', time:'08:00', day:'today', list:'生活', pr:0, done:true, dateText:'2026-12-03', remind:'准点', repeatRule:'每天', notes:''},
+  {id:14, title:'整理下载文件夹', time:'', day:'yesterday', list:'生活', pr:0, done:true, dateText:'2026-12-02', remind:'不提醒', repeatRule:'none', notes:''},
+  {id:15, title:'回复客户邮件', time:'17:30', day:'today', list:'工作', pr:2, dateText:'2026-12-03', remind:'提前 15 分钟', repeatRule:'none', notes:''},
+  {id:16, title:'读《深度工作》30 页', time:'21:00', day:'today', list:'学习', pr:0, dateText:'2026-12-03', remind:'不提醒', repeatRule:'每天', notes:''}
+];
+
+const App = {
+  setup(){
+    const dark = ref(false);
+    const accent = ref('teal');
+    const view = ref('today');
+    const state = ref('data');
+    const selectedId = ref(3);
+    const quick = ref('');
+    const qaFocus = ref(false);
+    const toast = ref('');
+    let toastTimer = null;
+
+    /* 提醒设置 */
+    const remindOpen = ref(false);
+    const remindChoices = ['不提醒','准点','提前 5 分钟','提前 15 分钟','提前 30 分钟','提前 1 小时','提前 1 天'];
+    const nagOn = ref(true);
+    const nagEvery = ref(30);
+    const nagOpts = [{label:'10 分钟',value:10},{label:'30 分钟',value:30},{label:'60 分钟',value:60}];
+    const snoozeAll = [10,30,60];
+    const snoozeSet = ref([10,30,60]);
+    const toggleSnooze = m=>{
+      const i = snoozeSet.value.indexOf(m);
+      if(i>=0){ if(snoozeSet.value.length>1) snoozeSet.value.splice(i,1); }
+      else { snoozeSet.value.push(m); snoozeSet.value.sort((a,b)=>a-b); }
+    };
+
+    /* 提醒卡片 */
+    const snoozeOpen = ref(false);
+    const reschedOpen = ref(false);
+    const reschedDate = ref('2026-12-03');
+    const reschedTime = ref('15:30');
+    const reminderVisible = computed(()=>['reminder','late','snooze','reschedule'].includes(state.value));
+    const lateNag = computed(()=>state.value==='late');
+    const closeReminder = ()=>{ snoozeOpen.value=false; reschedOpen.value=false; state.value='data'; selectedId.value=3; };
+    const finishReminder = ()=>{ state.value='data'; selectedId.value=3; toastMsg('已完成，明天 10:00 还会提醒'); };
+    const snoozeTo = m=>{ snoozeOpen.value=false; toastMsg(typeof m==='number' ? `稍后 ${m} 分钟再提醒` : `顺延到${m}`); };
+    const applyResched = ()=>{ reschedOpen.value=false; toastMsg(`已改到 ${reschedTime.value}，届时再提醒`); };
+
+    const tasks = reactive(RAW.map(t=>({...t, done: !!t.done})));
+
+    const accentKeys = ['teal','indigo','ink'];
+    const nav = [
+      {id:'today', label:'今天', icon:'sun'},
+      {id:'next7', label:'最近 7 天', icon:'calendar'},
+      {id:'all', label:'全部', icon:'list'},
+      {id:'inbox', label:'收集箱', icon:'tray'},
+      {id:'done', label:'已完成', icon:'check-circle'}
+    ];
+    const lists = computed(()=> state.value==='empty' ? [
+      {name:'工作', count:0},{name:'生活', count:0},{name:'学习', count:0}
+    ] : [
+      {name:'工作', count: tasks.filter(t=>!t.done && t.list==='工作').length},
+      {name:'生活', count: tasks.filter(t=>!t.done && t.list==='生活').length},
+      {name:'学习', count: tasks.filter(t=>!t.done && t.list==='学习').length}
+    ]);
+
+    const counts = computed(()=>{
+      if(state.value==='empty') return {today:0,next7:0,all:0,inbox:0,done:0};
+      return {
+        today: tasks.filter(t=>!t.done && t.day==='today').length,
+        next7: tasks.filter(t=>!t.done && ['today','tomorrow','1205'].includes(t.day)).length,
+        all:   tasks.filter(t=>!t.done).length,
+        inbox: tasks.filter(t=>!t.done && t.day==='none').length,
+        done:  tasks.filter(t=>t.done).length
+      };
+    });
+    const overdueCount = computed(()=>tasks.filter(t=>!t.done && t.day==='today' && t.time && t.time<NOW).length);
+
+    const title = computed(()=>({today:'今天',next7:'最近 7 天',all:'全部',inbox:'收集箱',done:'已完成'}[view.value]));
+    const subtitle = computed(()=>view.value==='today' ? '12月3日 周四' : `共 ${counts.value[view.value]} 项`);
+
+    const byTime = (a,b)=>(a.time||'99:99').localeCompare(b.time||'99:99');
+
+    const groups = computed(()=>{
+      const alive = tasks.filter(t=>!t.done);
+      if(view.value==='today'){
+        const items = alive.filter(t=>t.day==='today').sort(byTime);
+        const out = [];
+        const over = items.filter(t=>t.time && t.time<NOW);
+        if(over.length) out.push({key:'over', label:'已逾期', items:over, tone:'down'});
+        const rest = items.filter(t=>!t.time || t.time>=NOW);
+        const buckets = [
+          {key:'am', label:'上午', from:'00:00', to:'12:00'},
+          {key:'pm', label:'下午', from:'12:00', to:'18:00'},
+          {key:'ev', label:'晚上', from:'18:00', to:'24:00'}
+        ];
+        buckets.forEach(b=>{
+          const arr = rest.filter(t=>t.time && t.time>=b.from && t.time<b.to);
+          if(!arr.length) return;
+          if(b.key==='pm' && NOW>='12:00' && NOW<'18:00') arr.unshift({__now:true});
+          out.push({key:b.key, label:b.label, items:arr});
+        });
+        const untimed = rest.filter(t=>!t.time);
+        if(untimed.length) out.push({key:'none', label:'未排时间', items:untimed});
+        return out;
+      }
+      if(view.value==='inbox'){
+        return [{key:'inbox', label:'收集箱', items:alive.filter(t=>t.day==='none')}];
+      }
+      if(view.value==='done'){
+        return [{key:'done', label:'已完成', items:tasks.filter(t=>t.done)}];
+      }
+      const dayLabel = d=>({today:'今天 · 12月3日', tomorrow:'明天 · 12月4日', '1205':'12月5日 周六', none:'无日期'}[d]||d);
+      const src = view.value==='next7'
+        ? alive.filter(t=>['today','tomorrow','1205'].includes(t.day))
+        : alive;
+      const order = ['today','tomorrow','1205','none'];
+      return order.filter(d=>src.some(t=>t.day===d))
+        .map(d=>({key:d, label:dayLabel(d), items:src.filter(t=>t.day===d).sort(byTime)}));
+    });
+
+    const sel = computed(()=>tasks.find(t=>t.id===selectedId.value) || null);
+    const panelOpen = computed(()=>selectedId.value!==null && ['data','reminder','parse'].includes(state.value));
+
+    const isOverdue = t=>!t.done && t.day==='today' && t.time && t.time<NOW;
+
+    const toggle = (t,v)=>{
+      t.done = v;
+      if(v){
+        const rep = t.repeatRule;
+        toastMsg(rep ? `已完成，下一次 ${rep==='每天'?'明天':rep} 同一时间` : '已完成');
+      }
+    };
+    const select = t=>{ remindOpen.value=false; selectedId.value = t.id; state.value = state.value==='data'||state.value==='parse' ? state.value : 'data'; };
+    const switchView = v=>{ view.value = v; if(v==='done') selectedId.value = null; };
+    const save = ()=>{
+      if(sel.value && !sel.value.dateText) sel.value.day = 'none';
+      toastMsg('已保存');
+    };
+
+    const toastMsg = msg=>{
+      toast.value = msg;
+      clearTimeout(toastTimer);
+      toastTimer = setTimeout(()=>toast.value='', 2200);
+    };
+
+    /* 快速添加的语义预览（真机上由 Rust 返回，这里只做演示） */
+    const parsed = computed(()=>{
+      const s = quick.value.trim();
+      if(!s) return [];
+      const out = [];
+      const mTime = s.match(/(\d{1,2})[点:：](\d{0,2})/);
+      const mDay = s.match(/(今天|明天|后天|周[一二三四五六日天])/);
+      const mRep = s.match(/每(天|周|月|\d+天)/);
+      const mPr = s.match(/(!{1,3})/);
+      if(mDay || mTime){
+        let t = mDay ? mDay[1] : '今天';
+        if(mTime) t += ` ${String(mTime[1]).padStart(2,'0')}:${(mTime[2]||'00').padStart(2,'0')}`;
+        out.push({kind:'date', icon:'calendar', text:t});
+      }
+      if(mRep) out.push({kind:'rep', icon:'arrows-clockwise', text:'每' + mRep[1]});
+      if(mPr) out.push({kind:'pr', icon:'flag', text:mPr[1]});
+      return out;
+    });
+
+    const addTask = ()=>{
+      const s = quick.value.trim();
+      if(!s) return;
+      const mPr = s.match(/(!{1,3})/);
+      const mTime = s.match(/(\d{1,2})[点:：](\d{0,2})/);
+      const title = s.replace(/!{1,3}/,'').replace(/(今天|明天|后天|周[一二三四五六日天])/,'')
+                     .replace(/每(天|周|月|\d+天)/,'')
+                     .replace(/(\d{1,2})[点:：](\d{0,2})/,'').replace(/\s{2,}/g,' ').trim();
+      tasks.unshift({
+        id: Date.now(), title: title || s, time: mTime ? `${String(mTime[1]).padStart(2,'0')}:${(mTime[2]||'00').padStart(2,'0')}` : '',
+        day:'today', list:'生活', pr: mPr ? mPr[1].length : 0, dateText:'2026-12-03',
+        remind:'准点', repeatRule:'none', notes:'', done:false
+      });
+      quick.value = '';
+      toastMsg('已加入今天');
+    };
+
+    const remindOpts = [
+      {label:'不提醒', value:'不提醒'},{label:'准点', value:'准点'},
+      {label:'提前 5 分钟', value:'提前 5 分钟'},{label:'提前 15 分钟', value:'提前 15 分钟'},
+      {label:'提前 30 分钟', value:'提前 30 分钟'},{label:'提前 1 小时', value:'提前 1 小时'},
+      {label:'提前 1 天', value:'提前 1 天'}
+    ];
+    const repeatOpts = [
+      {label:'不重复', value:'none'},{label:'每天', value:'每天'},{label:'工作日', value:'工作日'},
+      {label:'每周', value:'每周'},{label:'每月', value:'每月'}
+    ];
+    const prOpts = [
+      {label:'无', value:0},{label:'低', value:1},{label:'中', value:2},{label:'高', value:3}
+    ];
+    const listOpts = [
+      {label:'工作', value:'工作'},{label:'生活', value:'生活'},{label:'学习', value:'学习'}
+    ];
+    const snoozeOpts = [
+      {label:'10 分钟', key:10},{label:'30 分钟', key:30},{label:'1 小时', key:60}
+    ];
+
+    const vars = computed(()=>{
+      const a = ACCENTS[accent.value], d = dark.value;
+      return {
+        '--page': d ? a.darkPage : a.page,
+        '--bg': d ? a.darkBg : a.bg,
+        '--panel-2': d ? a.darkPanel2 : a.panel2,
+        '--hover': d ? 'rgba(255,255,255,.05)' : `rgba(${a.rgb},.045)`,
+        '--border': d ? 'rgba(255,255,255,.10)' : `rgba(${a.rgb},.12)`,
+        '--hair': d ? 'rgba(255,255,255,.075)' : `rgba(${a.rgb},.07)`,
+        '--hair-2': d ? 'rgba(255,255,255,.11)' : `rgba(${a.rgb},.10)`,
+        '--tick': d ? 'rgba(255,255,255,.20)' : `rgba(${a.rgb},.16)`,
+        '--ink-1': d ? '#EAF2F0' : '#0F2322',
+        '--ink-2': d ? '#B7C7C3' : '#3A4B4A',
+        '--ink-3': d ? '#8CA09B' : '#6B7D7C',
+        '--accent': d ? a.dark : a.light,
+        '--accent-ink': d ? a.onDark : '#FFFFFF',
+        '--accent-soft': d ? a.softDark : a.soft,
+        '--down': d ? '#F07C93' : '#C0453C',
+        '--warn': d ? '#E8A33D' : '#B77A16',
+        '--shadow-float': d
+          ? '0 1px 2px rgba(0,0,0,.4), 0 12px 30px -10px rgba(0,0,0,.6), inset 0 1px 0 rgba(255,255,255,.06)'
+          : '0 1px 2px rgba(15,35,34,.06), 0 10px 28px -8px rgba(15,35,34,.14), 0 32px 64px -32px rgba(15,35,34,.16)'
+      };
+    });
+
+    /* 浮层会被 teleport 到 body，变量必须挂到 :root 才能继承 */
+    watchEffect(()=>{
+      const root = document.documentElement;
+      Object.entries(vars.value).forEach(([k,v])=>root.style.setProperty(k,v));
+    });
+
+    const overrides = computed(()=>{
+      const a = ACCENTS[accent.value], d = dark.value;
+      const primary = d ? a.dark : a.light;
+      return {
+        common:{
+          fontFamily:'"Segoe UI Variable Text","Segoe UI","Microsoft YaHei UI","Microsoft YaHei",system-ui,sans-serif',
+          fontFamilyMono:'Bahnschrift,"Cascadia Mono",monospace',
+          fontSize:'14px', fontSizeSmall:'12.5px',
+          borderRadius:'6px', borderRadiusSmall:'4px',
+          primaryColor: primary,
+          primaryColorHover: d ? primary : a.hover,
+          primaryColorPressed: d ? primary : a.pressed,
+          primaryColorSuppl: primary,
+          textColorBase: d ? '#EAF2F0' : '#0F2322',
+          textColor1: d ? '#EAF2F0' : '#0F2322',
+          textColor2: d ? '#B7C7C3' : '#3A4B4A',
+          textColor3: d ? '#8CA09B' : '#6B7D7C',
+          bodyColor: d ? a.darkBg : a.bg,
+          cardColor: d ? a.darkBg : a.bg,
+          modalColor: d ? a.darkBg : a.bg,
+          popoverColor: d ? a.darkPanel2 : a.bg,
+          inputColor: d ? a.darkPanel2 : a.bg,
+          borderColor: d ? 'rgba(255,255,255,.12)' : `rgba(${a.rgb},.14)`,
+          dividerColor: d ? 'rgba(255,255,255,.08)' : `rgba(${a.rgb},.08)`,
+          hoverColor: d ? 'rgba(255,255,255,.05)' : `rgba(${a.rgb},.045)`,
+          pressedColor: d ? 'rgba(255,255,255,.08)' : `rgba(${a.rgb},.07)`,
+          errorColor:'#C0453C', errorColorHover:'#A93A32', errorColorPressed:'#8F3029',
+          warningColor:'#B77A16', warningColorHover:'#A06A12', warningColorPressed:'#8A5B10',
+          successColor:'#2F7A55', infoColor:'#2C7A8C',
+          heightSmall:'28px', heightMedium:'34px', heightLarge:'38px'
+        },
+        Button:{ textColorPrimary: d ? a.onDark : '#FFFFFF', borderRadiusMedium:'6px', fontWeight:'500' },
+        Checkbox:{ checkMarkColor: d ? a.onDark : '#FFFFFF', borderRadius:'4px' },
+        Input:{ borderRadius:'6px' },
+        TreeSelect:{ peers:{ InternalSelection:{ borderRadius:'6px' } } },
+        Select:{ peers:{ InternalSelection:{ borderRadius:'6px' } } },
+        DatePicker:{ peers:{ Input:{ borderRadius:'6px' } } },
+        TimePicker:{ peers:{ Input:{ borderRadius:'6px' } } },
+        Dropdown:{ borderRadius:'8px' },
+        Popover:{ borderRadius:'8px' },
+        Tag:{ borderRadius:'999px' }
+      };
+    });
+
+    const setState = s=>{
+      remindOpen.value = false; snoozeOpen.value = false; reschedOpen.value = false;
+      state.value = s;
+      if(s==='empty' || s==='loading' || s==='error') selectedId.value = null;
+      if(s==='parse'){ quick.value = '明天十点 和设计对稿 每周一 !!'; selectedId.value = 3; }
+      if(s==='data' || s==='reminder'){ quick.value=''; selectedId.value = 3; }
+      if(s==='reminder' || s==='late' || s==='snooze' || s==='reschedule'){ selectedId.value = null; }
+      if(s==='snooze') snoozeOpen.value = true;
+      if(s==='reschedule') reschedOpen.value = true;
+      if(s==='remind-set'){ state.value = 'data'; selectedId.value = 3; remindOpen.value = true; }
+    };
+
+    return {
+      ic, ACCENTS, accentKeys, dark, accent, view, state, selectedId, sel, panelOpen,
+      quick, qaFocus, parsed, toast, tasks, nav, lists, counts, overdueCount,
+      title, subtitle, groups, isOverdue, toggle, select, switchView, save, toastMsg,
+      addTask, remindOpts, repeatOpts, prOpts, listOpts, snoozeOpts,
+      remindOpen, remindChoices, nagOn, nagEvery, nagOpts, snoozeAll, snoozeSet, toggleSnooze,
+      reminderVisible, lateNag, snoozeOpen, reschedOpen, reschedDate, reschedTime,
+      closeReminder, finishReminder, snoozeTo, applyResched,
+      vars, overrides, setState, NOW, zhCN, dateZhCN, darkTheme,
+      captures:[
+        {id:'data', label:'有数据'},
+        {id:'parse', label:'语义解析'},
+        {id:'reminder', label:'提醒'},
+        {id:'late', label:'逾期'},
+        {id:'snooze', label:'稍后'},
+        {id:'reschedule', label:'改时间'},
+        {id:'remind-set', label:'提醒设置'},
+        {id:'empty', label:'空'},
+        {id:'loading', label:'加载'},
+        {id:'error', label:'异常'}
+      ]
+    };
+  }
+};
+
+const app = createApp(App);
+app.config.errorHandler = (err, instance, info) => {
+  const el = document.createElement('pre');
+  el.style.cssText = 'position:fixed;left:12px;top:56px;z-index:9999;background:#fff;color:#b00;padding:12px 14px;font:11px/1.5 Consolas,monospace;max-width:900px;white-space:pre-wrap;border:1px solid #b00;border-radius:6px';
+  el.textContent = 'RENDER ERROR\n' + ((err && (err.stack || err.message)) || err) + '\n' + info;
+  document.body.appendChild(el);
+};
+app.use(naive);
+const vm = app.mount('#app');
+
+/* 截图器与手动预览用：hash 里带 state 时直接落到那一屏 */
+window.__UI_CAPTURE__ = {
+  reset: async()=>{ vm.setState('data'); },
+  states: [
+    {id:'data', label:'有数据', go:async()=>vm.setState('data')},
+    {id:'parse', label:'语义解析', go:async()=>vm.setState('parse')},
+    {id:'reminder', label:'提醒卡片', go:async()=>vm.setState('reminder')},
+    {id:'late', label:'再次提醒', go:async()=>vm.setState('late')},
+    {id:'snooze', label:'稍后菜单', go:async()=>vm.setState('snooze')},
+    {id:'reschedule', label:'改时间', go:async()=>vm.setState('reschedule')},
+    {id:'remind-set', label:'提醒设置', go:async()=>vm.setState('remind-set')},
+    {id:'empty', label:'空状态', go:async()=>vm.setState('empty')},
+    {id:'loading', label:'加载态', go:async()=>vm.setState('loading')},
+    {id:'error', label:'异常态', go:async()=>vm.setState('error')}
+  ]
+};
+
+const hash = new URLSearchParams(location.hash.replace(/^#/,''));
+if(hash.get('accent')) vm.accent = hash.get('accent');
+if(hash.get('state')) vm.setState(hash.get('state'));
+if(hash.get('capture')==='1') document.body.classList.add('capturing');
+</script>
+</body>
+</html>

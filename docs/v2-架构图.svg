@@ -1,0 +1,98 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1040 792" width="1040" height="792" font-family="Microsoft YaHei UI, Microsoft YaHei, Segoe UI, sans-serif">
+  <rect width="1040" height="792" fill="#FFFFFF"/>
+
+  <text x="40" y="46" font-size="22" font-weight="600" fill="#1D2129">轻待办 v2 架构：Tauri 2 + Vue 3 + Rust</text>
+  <text x="40" y="72" font-size="13" fill="#5C6470">自上而下分层。向下是调用（invoke），向上是事件（emit）。日期、重复、提醒一律只在 Rust 侧计算。</text>
+
+  <!-- ① 窗口层 -->
+  <rect x="40" y="92" width="960" height="118" rx="10" fill="#F7F8FA" stroke="#E9ECF1"/>
+  <text x="56" y="116" font-size="13" font-weight="600" fill="#5C6470">① 窗口层 · WebView2 承载</text>
+
+  <rect x="56" y="130" width="300" height="62" rx="8" fill="#FFFFFF" stroke="#DDE3EC"/>
+  <text x="72" y="156" font-size="14" font-weight="600" fill="#1D2129">主窗口</text>
+  <text x="72" y="176" font-size="12" fill="#7A8290">列表 · 详情 · 日历 · 设置 · 搜索</text>
+
+  <rect x="370" y="130" width="300" height="62" rx="8" fill="#FFFFFF" stroke="#DDE3EC"/>
+  <text x="386" y="156" font-size="14" font-weight="600" fill="#1D2129">快速添加小窗</text>
+  <text x="386" y="176" font-size="12" fill="#7A8290">全局热键唤起 · 置顶 · 失焦即关</text>
+
+  <rect x="684" y="130" width="300" height="62" rx="8" fill="#FFFFFF" stroke="#DDE3EC"/>
+  <text x="700" y="156" font-size="14" font-weight="600" fill="#1D2129">提醒卡片窗 ×3</text>
+  <text x="700" y="176" font-size="12" fill="#7A8290">无边框 · 置顶 · 不进任务栏</text>
+
+  <path d="M520 212 l6 0 l-6 8 z" fill="#B9C0CB"/>
+
+  <!-- ② 视图层 -->
+  <rect x="40" y="224" width="960" height="80" rx="10" fill="#F7F8FA" stroke="#E9ECF1"/>
+  <text x="56" y="246" font-size="13" font-weight="600" fill="#5C6470">② 视图层</text>
+  <rect x="56" y="258" width="928" height="34" rx="8" fill="#EAF1FF" stroke="#C4D6F8"/>
+  <text x="72" y="280" font-size="13" fill="#24405F">Vue 3 + TypeScript + Pinia + Vite —— 只负责渲染、输入和界面状态，不计算日期、重复和提醒</text>
+
+  <path d="M520 306 l6 0 l-6 8 z" fill="#B9C0CB"/>
+
+  <!-- ③ IPC -->
+  <rect x="40" y="318" width="960" height="80" rx="10" fill="#F7F8FA" stroke="#E9ECF1"/>
+  <text x="56" y="340" font-size="13" font-weight="600" fill="#5C6470">③ 契约层</text>
+  <rect x="56" y="352" width="928" height="34" rx="8" fill="#FFF6E8" stroke="#EED4A8"/>
+  <text x="72" y="374" font-size="13" fill="#6B4A12">Tauri IPC：invoke(commands) ↓　　↑ emit(events)　　类型由 ts-rs 从 Rust 结构体生成，前端不手写接口</text>
+
+  <path d="M520 400 l6 0 l-6 8 z" fill="#B9C0CB"/>
+
+  <!-- ④ 内核 -->
+  <rect x="40" y="412" width="960" height="112" rx="10" fill="#F2F6FF" stroke="#D6E2F8"/>
+  <rect x="44" y="420" width="3.5" height="96" rx="1.75" fill="#3A6FF7"/>
+  <text x="56" y="436" font-size="13" font-weight="600" fill="#2B5EE2">④ Rust 内核（独立 crate：qingdaiban-core，无 UI 依赖）</text>
+  <text x="984" y="436" font-size="12" fill="#3A6FF7" text-anchor="end">唯一真相源</text>
+
+  <rect x="56" y="448" width="223" height="60" rx="8" fill="#FFFFFF" stroke="#DDE3EC"/>
+  <text x="70" y="472" font-size="13.5" font-weight="600" fill="#1D2129">用例层</text>
+  <text x="70" y="492" font-size="11.5" fill="#7A8290">任务 / 清单 / 视图 / 完成联动</text>
+
+  <rect x="291" y="448" width="223" height="60" rx="8" fill="#FFFFFF" stroke="#DDE3EC"/>
+  <text x="305" y="472" font-size="13.5" font-weight="600" fill="#1D2129">语义解析</text>
+  <text x="305" y="492" font-size="11.5" fill="#7A8290">中文时间 · 优先级 · 重复</text>
+
+  <rect x="526" y="448" width="223" height="60" rx="8" fill="#FFFFFF" stroke="#DDE3EC"/>
+  <text x="540" y="472" font-size="13.5" font-weight="600" fill="#1D2129">规则引擎</text>
+  <text x="540" y="492" font-size="11.5" fill="#7A8290">下次重复 · 延期 · 提醒时刻</text>
+
+  <rect x="761" y="448" width="223" height="60" rx="8" fill="#FFFFFF" stroke="#DDE3EC"/>
+  <text x="775" y="472" font-size="13.5" font-weight="600" fill="#1D2129">提醒调度</text>
+  <text x="775" y="492" font-size="11.5" fill="#7A8290">tokio 15s 扫描 · 排队 · 稍后</text>
+
+  <path d="M520 526 l6 0 l-6 8 z" fill="#B9C0CB"/>
+
+  <!-- ⑤ 平台 -->
+  <rect x="40" y="538" width="960" height="112" rx="10" fill="#F7F8FA" stroke="#E9ECF1"/>
+  <text x="56" y="562" font-size="13" font-weight="600" fill="#5C6470">⑤ 平台能力（Tauri 官方插件 + windows crate）</text>
+
+  <rect x="56" y="574" width="176" height="60" rx="8" fill="#FFFFFF" stroke="#DDE3EC"/>
+  <text x="68" y="598" font-size="13.5" font-weight="600" fill="#1D2129">托盘</text>
+  <text x="68" y="618" font-size="11.5" fill="#7A8290">图标 + 红点角标</text>
+
+  <rect x="244" y="574" width="176" height="60" rx="8" fill="#FFFFFF" stroke="#DDE3EC"/>
+  <text x="256" y="598" font-size="13.5" font-weight="600" fill="#1D2129">通知</text>
+  <text x="256" y="618" font-size="11.5" fill="#7A8290">Windows Toast</text>
+
+  <rect x="432" y="574" width="176" height="60" rx="8" fill="#FFFFFF" stroke="#DDE3EC"/>
+  <text x="444" y="598" font-size="13.5" font-weight="600" fill="#1D2129">开机自启</text>
+  <text x="444" y="618" font-size="11.5" fill="#7A8290">HKCU Run</text>
+
+  <rect x="620" y="574" width="176" height="60" rx="8" fill="#FFFFFF" stroke="#DDE3EC"/>
+  <text x="632" y="598" font-size="13.5" font-weight="600" fill="#1D2129">单实例</text>
+  <text x="632" y="618" font-size="11.5" fill="#7A8290">二次启动唤起</text>
+
+  <rect x="808" y="574" width="176" height="60" rx="8" fill="#FFFFFF" stroke="#DDE3EC"/>
+  <text x="820" y="598" font-size="13.5" font-weight="600" fill="#1D2129">全局热键</text>
+  <text x="820" y="618" font-size="11.5" fill="#7A8290">Ctrl+Alt+N</text>
+
+  <path d="M520 652 l6 0 l-6 8 z" fill="#B9C0CB"/>
+
+  <!-- ⑥ 存储 -->
+  <rect x="40" y="664" width="960" height="84" rx="10" fill="#F7F8FA" stroke="#E9ECF1"/>
+  <text x="56" y="686" font-size="13" font-weight="600" fill="#5C6470">⑥ 存储</text>
+  <rect x="56" y="698" width="928" height="34" rx="8" fill="#FFFFFF" stroke="#DDE3EC"/>
+  <text x="72" y="720" font-size="13" fill="#24405F">SQLite todo.db（WAL）· schema 兼容 v1.5 · 启动自动备份 · 随时可退回旧版 exe</text>
+
+  <text x="40" y="770" font-size="11.5" fill="#9AA1AC">说明：v2 沿用 v1.5 的 remind_at / reminded / nag_at 扫描模型，不引入 OS 定时器，因此睡眠、锁屏、跨天都能自然补偿。</text>
+</svg>

@@ -12,6 +12,9 @@ data/
 *.db-journal
 *.log
 
+# 本地设计生成产物
+ui-design-runs/
+
 # 编辑器 / 系统
 .vscode/
 .idea/

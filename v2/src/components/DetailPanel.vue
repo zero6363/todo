@@ -1,0 +1,551 @@
+<script setup lang="ts">
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { NButton, NDatePicker, NInput, NSelect, NSwitch, NTimePicker } from 'naive-ui'
+import type { Task } from '@/api/types'
+import DetailOverview from '@/components/DetailOverview.vue'
+import { removeTask, state, toggleTask, updateTask } from '@/stores/app'
+import { addDays, humanDate, parseStamp, ymd } from '@/lib/date'
+import { baseRule as repeatBase, isDoneBased, repeatOptions } from '@/lib/repeat'
+
+const props = defineProps<{ task: Task | null; nowTs: number }>()
+defineEmits<{
+  (e: 'close'): void
+  (e: 'select', id: number): void
+  (e: 'add'): void
+}>()
+
+const title = ref('')
+const notes = ref('')
+const lastId = ref<number | null>(null)
+const editId = ref<number | null>(null)
+const savedTitle = ref('')
+const savedNotes = ref('')
+const savedFlash = ref(false)
+let flashTimer: number | undefined
+
+function loadFrom(t: Task) {
+  editId.value = t.id
+  title.value = t.title
+  notes.value = t.notes
+  savedTitle.value = t.title
+  savedNotes.value = t.notes
+}
+
+/** 把还没提交的标题/备注写回去（切任务、Ctrl+S、点保存时用） */
+function flush(id: number | null = editId.value) {
+  if (!id) return
+  const v = title.value.trim()
+  if (!v) {
+    title.value = savedTitle.value
+  } else if (v !== savedTitle.value) {
+    savedTitle.value = v
+    void updateTask({ id, title: v })
+  }
+  if (notes.value !== savedNotes.value) {
+    savedNotes.value = notes.value
+    void updateTask({ id, notes: notes.value })
+  }
+}
+
+watch(
+  () => props.task,
+  (t, old) => {
+    // 换任务前先把上一条的编辑落下，避免输入框里的内容跟着丢
+    if (old && old.id !== t?.id) flush(old.id)
+    if (!t) {
+      editId.value = null
+      return
+    }
+    if (t.id !== lastId.value) {
+      lastId.value = t.id
+      loadFrom(t)
+    }
+  },
+  { immediate: true }
+)
+
+const task = computed(() => props.task)
+const today = computed(() => ymd(new Date(props.nowTs)))
+
+const remindOptions = computed(() => {
+  const base = [
+    { label: '不提醒', value: 'none' as const },
+    { label: '准时', value: 0 }
+  ]
+  const mins = Array.from(
+    new Set([5, 15, 30, 60, 1440, state.settings.defaultRemind, task.value?.remindOffset ?? 0])
+  )
+    .filter((m) => m > 0)
+    .sort((a, b) => a - b)
+  return base.concat(
+    mins.map((m) => ({
+      label: m === 1440 ? '提前 1 天' : m === 60 ? '提前 1 小时' : `提前 ${m} 分钟`,
+      value: m
+    }))
+  )
+})
+
+const remindValue = computed(() => (task.value?.remindOffset === null || task.value?.remindOffset === undefined ? 'none' : task.value.remindOffset))
+
+const remindHint = computed(() => {
+  const t = task.value
+  if (!t || !t.remindAt) return '到点不会有提醒'
+  const at = parseStamp(t.remindAt)
+  const when = `${humanDate(ymd(at), new Date(props.nowTs))} ${String(at.getHours()).padStart(2, '0')}:${String(at.getMinutes()).padStart(2, '0')}`
+  return at.getTime() < props.nowTs ? `提醒时间已过：${when}` : `将在 ${when} 提醒`
+})
+
+const repeatRule = computed(() => task.value?.repeatRule ?? '')
+const baseRepeat = computed(() => repeatBase(repeatRule.value))
+const doneBased = computed(() => isDoneBased(repeatRule.value))
+const repeatValue = computed(() => baseRepeat.value)
+const priorityValue = computed(() => task.value?.priority ?? 0)
+
+const priorityOptions = [
+  { label: '无', value: 0 },
+  { label: '低', value: 1 },
+  { label: '中', value: 2 },
+  { label: '高', value: 3 }
+]
+
+const listOptions = computed(() => state.lists.map((l) => ({ label: l.name, value: l.id })))
+
+const dueDate = computed(() => task.value?.dueDate ?? null)
+const dueTime = computed(() => task.value?.dueTime ?? null)
+
+function patch(p: Parameters<typeof updateTask>[0]) {
+  if (task.value) void updateTask(p)
+}
+
+function setDate(v: string | null) {
+  patch({ id: task.value!.id, dueDate: v })
+}
+function setTime(v: string | null) {
+  patch({ id: task.value!.id, dueTime: v })
+}
+function quickDate(offset: number) {
+  setDate(addDays(today.value, offset))
+}
+function commitTitle() {
+  const id = editId.value
+  if (!id) return
+  const v = title.value.trim()
+  if (!v) {
+    title.value = savedTitle.value
+    return
+  }
+  if (v !== savedTitle.value) {
+    savedTitle.value = v
+    patch({ id, title: v })
+  }
+}
+function commitNotes() {
+  const id = editId.value
+  if (id && notes.value !== savedNotes.value) {
+    savedNotes.value = notes.value
+    patch({ id, notes: notes.value })
+  }
+}
+function flashSaved() {
+  savedFlash.value = true
+  window.clearTimeout(flashTimer)
+  flashTimer = window.setTimeout(() => (savedFlash.value = false), 1600)
+}
+function saveNow() {
+  if (!task.value) return
+  flush()
+  flashSaved()
+}
+function onKey(e: KeyboardEvent) {
+  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') {
+    if (!task.value) return
+    e.preventDefault()
+    saveNow()
+  }
+}
+onMounted(() => window.addEventListener('keydown', onKey, true))
+onBeforeUnmount(() => {
+  window.removeEventListener('keydown', onKey, true)
+  window.clearTimeout(flashTimer)
+  flush()
+})
+function setRemind(v: string | number) {
+  patch({ id: task.value!.id, remindOffset: v === 'none' ? null : Number(v) })
+}
+function setRepeat(v: string) {
+  if (!task.value) return
+  if (v === '') {
+    patch({ id: task.value.id, repeatRule: null })
+    return
+  }
+  patch({ id: task.value.id, repeatRule: doneBased.value ? `done:${v}` : v })
+}
+/** 循环两种算法：按日程 / 按完成 */
+function setRepeatMode(done: boolean) {
+  if (!task.value || !baseRepeat.value) return
+  patch({ id: task.value.id, repeatRule: done ? `done:${baseRepeat.value}` : baseRepeat.value })
+}
+function setPriority(v: number) {
+  patch({ id: task.value!.id, priority: v })
+}
+function setList(v: number) {
+  patch({ id: task.value!.id, listId: v })
+}
+</script>
+
+<template>
+  <aside class="panel">
+    <div class="head">
+      <span class="eyebrow">{{ task ? '详情' : '概览' }}</span>
+      <span class="spacer" />
+      <button v-if="task" class="x" title="关闭" @click="$emit('close')">
+        <svg viewBox="0 0 14 14"><path d="M4 4l6 6M10 4l-6 6" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" /></svg>
+      </button>
+    </div>
+
+    <template v-if="task">
+      <div class="scroll">
+        <NInput
+          v-model:value="title"
+          class="title-input"
+          :bordered="false"
+          placeholder="任务标题"
+          @blur="commitTitle"
+          @keydown.enter="commitTitle"
+        />
+
+        <div class="field">
+          <div class="flabel">日期</div>
+          <div class="fbody">
+            <NDatePicker
+              :formatted-value="dueDate as any"
+              value-format="yyyy-MM-dd"
+              type="date"
+              size="small"
+              clearable
+              placeholder="选择日期"
+              class="fcontrol"
+              @update:formatted-value="(v: any) => setDate(v)"
+            />
+            <div class="quick">
+              <button class="qchip" :class="{ on: dueDate === today }" @click="quickDate(0)">今天</button>
+              <button class="qchip" :class="{ on: dueDate === addDays(today, 1) }" @click="quickDate(1)">明天</button>
+              <button class="qchip" :class="{ on: dueDate === addDays(today, 2) }" @click="quickDate(2)">后天</button>
+            </div>
+          </div>
+        </div>
+
+        <div class="field">
+          <div class="flabel">时间</div>
+          <div class="fbody">
+            <NTimePicker
+              :formatted-value="dueTime as any"
+              format="HH:mm"
+              value-format="HH:mm"
+              size="small"
+              clearable
+              placeholder="选择时间"
+              class="fcontrol"
+              @update:formatted-value="(v: any) => setTime(v)"
+            />
+          </div>
+        </div>
+
+        <div class="field">
+          <div class="flabel">提醒</div>
+          <div class="fbody">
+            <NSelect
+              :value="remindValue"
+              :options="remindOptions"
+              size="small"
+              class="fcontrol"
+              @update:value="setRemind"
+            />
+            <div class="fhint">{{ remindHint }}</div>
+          </div>
+        </div>
+
+        <div class="field">
+          <div class="flabel">循环</div>
+          <div class="fbody">
+            <NSelect
+              :value="repeatValue"
+              :options="repeatOptions(repeatValue)"
+              size="small"
+              class="fcontrol"
+              @update:value="setRepeat"
+            />
+            <div v-if="baseRepeat" class="fmode">
+              <NSwitch :value="doneBased" size="small" @update:value="setRepeatMode" />
+              <span class="fmode-t">{{ doneBased ? '按完成算' : '按日程算' }}</span>
+              <span class="fmode-h">{{ doneBased ? '勾完那一刻起排下一次' : '顺着原定日期往后排' }}</span>
+            </div>
+          </div>
+        </div>
+
+        <div class="field">
+          <div class="flabel">优先级</div>
+          <div class="fbody">
+            <div class="seg">
+              <button
+                v-for="o in priorityOptions"
+                :key="o.value"
+                class="segbtn"
+                :class="{ on: priorityValue === o.value }"
+                :data-p="o.value"
+                @click="setPriority(o.value)"
+              >
+                {{ o.label }}
+              </button>
+            </div>
+          </div>
+        </div>
+
+        <div class="field">
+          <div class="flabel">清单</div>
+          <div class="fbody">
+            <NSelect
+              :value="task.listId"
+              :options="listOptions"
+              size="small"
+              class="fcontrol"
+              @update:value="setList"
+            />
+          </div>
+        </div>
+
+        <div class="field notes">
+          <div class="flabel">备注</div>
+          <div class="fbody">
+            <NInput
+              v-model:value="notes"
+              type="textarea"
+              size="small"
+              :autosize="{ minRows: 3, maxRows: 8 }"
+              placeholder="补充说明、链接、清单…"
+              @blur="commitNotes"
+            />
+          </div>
+        </div>
+
+        <div class="metaline">
+          <span>创建于 {{ task.createdAt.slice(0, 16) }}</span>
+          <span v-if="task.deferCount > 0">· 延期 {{ task.deferCount }} 次</span>
+          <span v-if="task.origDueDate">· 原定 {{ task.origDueDate }}</span>
+        </div>
+      </div>
+
+      <div class="foot">
+        <NButton size="small" type="primary" @click="saveNow">保存</NButton>
+        <NButton size="small" @click="toggleTask(task.id, !task.completed)">
+          {{ task.completed ? '取消完成' : '完成' }}
+        </NButton>
+        <span v-if="savedFlash" class="saved">已保存</span>
+        <span class="spacer" />
+        <span class="kbd" title="也可以按 Ctrl+S">Ctrl+S</span>
+        <NButton size="small" quaternary type="error" @click="removeTask(task.id)">删除</NButton>
+      </div>
+    </template>
+
+    <DetailOverview
+      v-else
+      :kind="state.filter.kind"
+      :now-ts="nowTs"
+      @select="$emit('select', $event)"
+      @add="$emit('add')"
+    />
+  </aside>
+</template>
+
+<style scoped>
+.panel {
+  width: 364px;
+  flex: 0 0 364px;
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  overflow: hidden;
+}
+.head {
+  height: 44px;
+  flex: 0 0 44px;
+  display: flex;
+  align-items: center;
+  padding: 0 10px 0 18px;
+  border-bottom: 1px solid var(--hair);
+}
+.eyebrow {
+  font-size: 10.5px;
+  letter-spacing: 0.14em;
+  color: var(--ink-3);
+}
+.spacer {
+  flex: 1;
+}
+.x {
+  width: 26px;
+  height: 26px;
+  border: 0;
+  background: transparent;
+  border-radius: 6px;
+  color: var(--ink-3);
+  display: grid;
+  place-items: center;
+  cursor: default;
+}
+.x:hover {
+  background: var(--hover);
+  color: var(--ink-1);
+}
+.x svg {
+  width: 14px;
+  height: 14px;
+}
+.scroll {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  padding: 10px 18px 16px;
+}
+.title-input {
+  --n-height: 40px !important;
+  margin: 2px 0 10px -10px;
+  width: calc(100% + 20px);
+}
+.title-input :deep(input) {
+  font-size: 17px !important;
+  font-weight: 600;
+  color: var(--ink-1);
+  padding-left: 10px;
+}
+.field {
+  display: grid;
+  grid-template-columns: 52px minmax(0, 1fr);
+  align-items: start;
+  gap: 8px;
+  padding: 7px 0;
+}
+.flabel {
+  font-size: 11.5px;
+  color: var(--ink-3);
+  line-height: 28px;
+}
+.fbody {
+  min-width: 0;
+}
+.fcontrol {
+  width: 100%;
+}
+.fmode {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 7px;
+}
+.fmode-t {
+  font-size: 11.5px;
+  color: var(--ink-2);
+}
+.fmode-h {
+  font-size: 11px;
+  color: var(--ink-3);
+}
+.fhint {
+  font-size: 11px;
+  color: var(--ink-3);
+  margin-top: 4px;
+}
+.quick {
+  display: flex;
+  gap: 4px;
+  margin-top: 6px;
+}
+.qchip {
+  border: 1px solid var(--hair-2);
+  background: transparent;
+  color: var(--ink-2);
+  font-size: 11.5px;
+  border-radius: 999px;
+  padding: 1px 9px;
+  cursor: default;
+}
+.qchip:hover {
+  background: var(--hover);
+}
+.qchip.on {
+  background: var(--accent-soft);
+  border-color: transparent;
+  color: var(--accent);
+}
+.seg {
+  display: flex;
+  background: var(--panel-2);
+  border-radius: 6px;
+  padding: 2px;
+  gap: 2px;
+}
+.segbtn {
+  flex: 1;
+  height: 24px;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--ink-3);
+  font-size: 12px;
+  cursor: default;
+}
+.segbtn:hover {
+  color: var(--ink-1);
+}
+.segbtn.on {
+  background: var(--bg);
+  color: var(--ink-1);
+  box-shadow: 0 1px 2px rgba(15, 35, 34, 0.08);
+}
+.segbtn.on[data-p='3'] {
+  color: var(--down);
+}
+.segbtn.on[data-p='2'] {
+  color: var(--warn);
+}
+.segbtn.on[data-p='1'] {
+  color: var(--info);
+}
+.field.notes {
+  padding-bottom: 4px;
+}
+.metaline {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+  font-size: 11px;
+  color: var(--ink-3);
+  border-top: 1px solid var(--hair);
+  margin-top: 12px;
+  padding-top: 10px;
+}
+.foot {
+  flex: 0 0 52px;
+  height: 52px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0 16px;
+  border-top: 1px solid var(--hair);
+}
+.saved {
+  font-size: 11px;
+  color: var(--ok);
+}
+.kbd {
+  font-size: 10.5px;
+  color: var(--ink-3);
+  border: 1px solid var(--hair-2);
+  border-radius: 4px;
+  padding: 1px 5px;
+  letter-spacing: 0.02em;
+}
+</style>

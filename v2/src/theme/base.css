@@ -1,0 +1,84 @@
+:root {
+  color-scheme: light;
+}
+
+* {
+  box-sizing: border-box;
+  -webkit-tap-highlight-color: transparent;
+}
+
+html,
+body,
+#app {
+  height: 100%;
+  margin: 0;
+}
+
+body {
+  font-family: var(--font-sans);
+  color: var(--ink-1);
+  background: var(--page);
+  font-size: 14px;
+  line-height: 1.45;
+  -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
+  overflow: hidden;
+  user-select: none;
+}
+
+/* 独立提醒窗：透明底，卡片自己画阴影 */
+html.is-panel,
+html.is-panel body,
+html.is-panel #app {
+  height: auto;
+  background: transparent;
+}
+html.is-panel body {
+  overflow-y: auto;
+}
+
+/* 托盘快捷添加窗：同样透明底，但只允许卡片这一块，不要滚动条 */
+html.is-quick,
+html.is-quick body,
+html.is-quick #app {
+  height: 100%;
+  background: transparent;
+  overflow: hidden;
+}
+
+input,
+textarea {
+  user-select: text;
+}
+
+::selection {
+  background: var(--accent-soft);
+}
+
+/* 细滚动条，贴近 Windows 11 观感 */
+*::-webkit-scrollbar {
+  width: 10px;
+  height: 10px;
+}
+*::-webkit-scrollbar-thumb {
+  background: rgba(16, 38, 38, 0.14);
+  border-radius: 999px;
+  border: 3px solid transparent;
+  background-clip: content-box;
+}
+*::-webkit-scrollbar-thumb:hover {
+  background: rgba(16, 38, 38, 0.24);
+  background-clip: content-box;
+}
+*::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.num {
+  font-family: var(--font-num);
+  font-variant-numeric: tabular-nums;
+}
+
+button {
+  font-family: inherit;
+}
