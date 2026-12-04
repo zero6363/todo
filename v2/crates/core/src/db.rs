@@ -34,6 +34,11 @@ CREATE TABLE IF NOT EXISTS tasks (
     defer_count   INTEGER NOT NULL DEFAULT 0,
     orig_due_date TEXT,
     repeat_rule   TEXT,
+    repeat_done_count   INTEGER NOT NULL DEFAULT 0,
+    repeat_last_done_at TEXT,
+    repeat_next_id INTEGER,
+    deleted_at    TEXT,
+    snooze_until  TEXT,
     FOREIGN KEY (list_id) REFERENCES lists (id) ON DELETE SET NULL
 );
 
@@ -113,6 +118,53 @@ fn ensure_task_columns(conn: &Connection) -> rusqlite::Result<()> {
     if !has("orig_due_date") {
         conn.execute("ALTER TABLE tasks ADD COLUMN orig_due_date TEXT", [])?;
     }
+    let mut added_stats = false;
+    if !has("repeat_done_count") {
+        conn.execute(
+            "ALTER TABLE tasks ADD COLUMN repeat_done_count INTEGER NOT NULL DEFAULT 0",
+            [],
+        )?;
+        added_stats = true;
+    }
+    if !has("repeat_last_done_at") {
+        conn.execute(
+            "ALTER TABLE tasks ADD COLUMN repeat_last_done_at TEXT",
+            [],
+        )?;
+        added_stats = true;
+    }
+    if !has("repeat_next_id") {
+        conn.execute("ALTER TABLE tasks ADD COLUMN repeat_next_id INTEGER", [])?;
+    }
+    if !has("deleted_at") {
+        conn.execute("ALTER TABLE tasks ADD COLUMN deleted_at TEXT", [])?;
+    }
+    if !has("snooze_until") {
+        conn.execute("ALTER TABLE tasks ADD COLUMN snooze_until TEXT", [])?;
+    }
+    if added_stats {
+        // 老库第一次升级：按标题 + 清单把已完成的历史循环任务汇总到当前任务上。
+        conn.execute_batch(
+            r#"
+            UPDATE tasks SET
+                repeat_done_count = (
+                    SELECT COUNT(*) FROM tasks c
+                     WHERE c.completed = 1
+                       AND c.repeat_rule IS NOT NULL
+                       AND c.title = tasks.title
+                       AND COALESCE(c.list_id, -1) = COALESCE(tasks.list_id, -1)
+                ),
+                repeat_last_done_at = (
+                    SELECT MAX(c.completed_at) FROM tasks c
+                     WHERE c.completed = 1
+                       AND c.repeat_rule IS NOT NULL
+                       AND c.title = tasks.title
+                       AND COALESCE(c.list_id, -1) = COALESCE(tasks.list_id, -1)
+                )
+             WHERE tasks.repeat_rule IS NOT NULL;
+            "#,
+        )?;
+    }
     Ok(())
 }
 
@@ -137,13 +189,17 @@ fn row_to_task(row: &Row) -> rusqlite::Result<Task> {
         defer_count: row.get(16)?,
         orig_due_date: row.get(17)?,
         repeat_rule: row.get(18)?,
+        repeat_done_count: row.get(19)?,
+        repeat_last_done_at: row.get(20)?,
+        snooze_until: row.get(21)?,
     })
 }
 
 const TASK_SELECT: &str = "SELECT t.id, t.list_id, COALESCE(l.name, '收集箱'), t.title, t.notes,
         t.due_date, t.due_time, t.remind_offset, t.remind_at, t.reminded, t.nag_at,
         t.priority, t.completed, t.completed_at, t.created_at, t.updated_at,
-        t.defer_count, t.orig_due_date, t.repeat_rule
+        t.defer_count, t.orig_due_date, t.repeat_rule,
+        t.repeat_done_count, t.repeat_last_done_at, t.snooze_until
    FROM tasks t LEFT JOIN lists l ON l.id = t.list_id";
 
 pub fn lists(conn: &Connection) -> rusqlite::Result<Vec<TaskList>> {
@@ -159,16 +215,73 @@ pub fn lists(conn: &Connection) -> rusqlite::Result<Vec<TaskList>> {
     rows.collect()
 }
 
+/// 新建清单，排到现有清单最后。
+pub fn create_list(conn: &Connection, name: &str, color: &str) -> rusqlite::Result<i64> {
+    let sort_order: i64 = conn.query_row(
+        "SELECT COALESCE(MAX(sort_order), -1) + 1 FROM lists",
+        [],
+        |r| r.get(0),
+    )?;
+    conn.execute(
+        "INSERT INTO lists (name, color, sort_order, created_at) VALUES (?1, ?2, ?3, ?4)",
+        params![name.trim(), color, sort_order, fmt_dt(now())],
+    )?;
+    Ok(conn.last_insert_rowid())
+}
+
+/// 改名 / 改色。清单 id 不存在时静默返回，和 update_task 的语义一致。
+pub fn update_list(conn: &Connection, id: i64, name: &str, color: &str) -> rusqlite::Result<()> {
+    conn.execute(
+        "UPDATE lists SET name = ?1, color = ?2 WHERE id = ?3",
+        params![name.trim(), color, id],
+    )?;
+    Ok(())
+}
+
+/// 删除清单：任务先回收到第一个其它清单，保证至少留一个清单。
+pub fn delete_list(conn: &Connection, id: i64) -> rusqlite::Result<()> {
+    let total: i64 = conn.query_row("SELECT COUNT(*) FROM lists", [], |r| r.get(0))?;
+    if total <= 1 {
+        return Ok(());
+    }
+    let fallback: Option<i64> = conn
+        .query_row(
+            "SELECT id FROM lists WHERE id <> ?1 ORDER BY sort_order, id LIMIT 1",
+            [id],
+            |r| r.get(0),
+        )
+        .optional()?;
+    let Some(fallback) = fallback else { return Ok(()) };
+    conn.execute(
+        "UPDATE tasks SET list_id = ?1 WHERE list_id = ?2",
+        params![fallback, id],
+    )?;
+    conn.execute("DELETE FROM lists WHERE id = ?1", [id])?;
+    Ok(())
+}
+
 pub fn tasks(conn: &Connection) -> rusqlite::Result<Vec<Task>> {
     let mut stmt = conn.prepare(&format!(
-        "{TASK_SELECT} ORDER BY t.completed, COALESCE(t.due_date, '9999'), COALESCE(t.due_time, '99:99'), t.priority DESC, t.id"
+        "{TASK_SELECT} WHERE t.deleted_at IS NULL
+         ORDER BY t.completed,
+                  CASE WHEN t.completed = 0 AND t.snooze_until IS NOT NULL
+                       THEN substr(t.snooze_until, 1, 10)
+                       ELSE COALESCE(t.due_date, '9999')
+                  END,
+                  CASE WHEN t.completed = 0 AND t.snooze_until IS NOT NULL
+                       THEN substr(t.snooze_until, 12, 5)
+                       ELSE COALESCE(t.due_time, '99:99')
+                  END,
+                  t.priority DESC, t.id"
     ))?;
     let rows = stmt.query_map([], |r| row_to_task(r))?;
     rows.collect()
 }
 
 pub fn get_task(conn: &Connection, id: i64) -> rusqlite::Result<Option<Task>> {
-    let mut stmt = conn.prepare(&format!("{TASK_SELECT} WHERE t.id = ?1"))?;
+    let mut stmt = conn.prepare(&format!(
+        "{TASK_SELECT} WHERE t.id = ?1 AND t.deleted_at IS NULL"
+    ))?;
     stmt.query_row([id], |r| row_to_task(r)).optional()
 }
 
@@ -326,6 +439,10 @@ fn settle_timing(p: &mut Parsed, now: NaiveDateTime, default_clock: &str) {
 /// 补默认钟点的任务走默认提前量；但如果从现在算提醒已经到点/过点（刚建就会弹），改成到点提醒。
 fn clock_offset(settings: &Settings, date: Option<&str>, time: Option<&str>, defaulted: bool, now: NaiveDateTime) -> Option<i64> {
     let _ = time?;
+    // 设置里选了「不提醒」：新任务默认不带提醒
+    if settings.default_remind < 0 {
+        return None;
+    }
     if !defaulted {
         return Some(settings.default_remind);
     }
@@ -346,7 +463,10 @@ pub fn preview_parse(conn: &Connection, text: &str, now: NaiveDateTime) -> Parse
 /// 「今天」还剩几件没完成：已逾期 + 今天 + 没排日期的（与前端 counts.today 一致），托盘角标用。
 pub fn today_open_count(conn: &Connection, today: &str) -> rusqlite::Result<i64> {
     conn.query_row(
-        "SELECT COUNT(*) FROM tasks WHERE completed = 0 AND (due_date IS NULL OR due_date <= ?1)",
+        "SELECT COUNT(*) FROM tasks
+          WHERE completed = 0 AND deleted_at IS NULL
+            AND (COALESCE(substr(snooze_until, 1, 10), due_date) IS NULL
+                 OR COALESCE(substr(snooze_until, 1, 10), due_date) <= ?1)",
         [today],
         |r| r.get(0),
     )
@@ -364,6 +484,18 @@ pub fn create_task_with_timing(
     text: &str,
     manual_date: Option<&str>,
     manual_time: Option<&str>,
+    now: NaiveDateTime,
+) -> rusqlite::Result<i64> {
+    create_task_with_timing_in_list(conn, text, manual_date, manual_time, None, now)
+}
+
+/// 和上面一样，但允许指定清单；清单不存在时落回默认清单。
+pub fn create_task_with_timing_in_list(
+    conn: &Connection,
+    text: &str,
+    manual_date: Option<&str>,
+    manual_time: Option<&str>,
+    list_id: Option<i64>,
     now: NaiveDateTime,
 ) -> rusqlite::Result<i64> {
     let settings = get_settings(conn);
@@ -393,9 +525,12 @@ pub fn create_task_with_timing(
     } else {
         parsed.title.clone()
     };
-    // 分钟/小时级循环到点就提醒，不套提前量（否则「每 15 分钟」会一直提前响）
+    // 分钟/小时级循环到点就提醒，不套提前量（否则「每 15 分钟」会一直提前响）；
+    // 但设置里选了「不提醒」时，子日循环也不应该带提醒。
     let subday = parsed.repeat_rule.as_deref().and_then(repeat::subday_minutes).is_some();
-    let offset = if subday {
+    let offset = if settings.default_remind < 0 {
+        None
+    } else if subday {
         Some(0)
     } else {
         clock_offset(
@@ -413,12 +548,22 @@ pub fn create_task_with_timing(
         &settings.default_clock,
     );
     let ts = fmt_dt(now);
+    // 只接受真实存在的清单；否则落默认清单。
+    let target_list = list_id
+        .filter(|id| {
+            conn.query_row("SELECT 1 FROM lists WHERE id = ?1", [id], |_| Ok(()))
+                .optional()
+                .ok()
+                .flatten()
+                .is_some()
+        })
+        .or_else(|| default_list_id(conn));
     conn.execute(
         "INSERT INTO tasks (list_id, title, notes, due_date, due_time, remind_offset, remind_at,
                             reminded, priority, completed, created_at, updated_at, defer_count, repeat_rule)
          VALUES (?1, ?2, '', ?3, ?4, ?5, ?6, 0, ?7, 0, ?8, ?8, 0, ?9)",
         params![
-            default_list_id(conn),
+            target_list,
             title,
             parsed.due_date,
             parsed.due_time,
@@ -435,12 +580,16 @@ pub fn create_task_with_timing(
 fn recompute_for(conn: &Connection, id: i64) -> rusqlite::Result<()> {
     let settings = get_settings(conn);
     if let Some(t) = get_task(conn, id)? {
-        let ra = compute_remind_at(
-            t.due_date.as_deref(),
-            t.due_time.as_deref(),
-            t.remind_offset,
-            &settings.default_clock,
-        );
+        // 用户点过“稍后提醒”时，提醒时刻就是 snooze_until；
+        // 修改标题/备注这类非时间字段不能把它覆盖回原提醒时间。
+        let ra = t.snooze_until.clone().or_else(|| {
+            compute_remind_at(
+                t.due_date.as_deref(),
+                t.due_time.as_deref(),
+                t.remind_offset,
+                &settings.default_clock,
+            )
+        });
         conn.execute(
             "UPDATE tasks SET remind_at = ?1, reminded = 0, nag_at = NULL WHERE id = ?2",
             params![ra, id],
@@ -473,47 +622,121 @@ pub fn update_task(conn: &Connection, patch: &TaskPatch, now: NaiveDateTime) -> 
         Some(v) => *v,
         None => t.remind_offset,
     };
+    let timing_changed = patch.due_date.is_some() || patch.due_time.is_some() || patch.remind_offset.is_some();
+    // 改时间或提醒设置时，旧的“稍后提醒”失效；只改标题/备注时保留。
+    let snooze_until = if timing_changed {
+        None
+    } else {
+        t.snooze_until.clone()
+    };
     let settings = get_settings(conn);
-    let remind_at = compute_remind_at(
-        due_date.as_deref(),
-        due_time.as_deref(),
-        remind_offset,
-        &settings.default_clock,
-    );
+    let remind_at = snooze_until.clone().or_else(|| {
+        compute_remind_at(
+            due_date.as_deref(),
+            due_time.as_deref(),
+            remind_offset,
+            &settings.default_clock,
+        )
+    });
     conn.execute(
         "UPDATE tasks SET title = ?1, notes = ?2, due_date = ?3, due_time = ?4, priority = ?5,
                 list_id = ?6, repeat_rule = ?7, remind_offset = ?8, remind_at = ?9,
-                reminded = 0, nag_at = NULL, updated_at = ?10
-          WHERE id = ?11",
+                snooze_until = ?10, reminded = 0, nag_at = NULL, updated_at = ?11
+          WHERE id = ?12",
         params![
             title, notes, due_date, due_time, priority, list_id, repeat_rule, remind_offset,
-            remind_at, fmt_dt(now), patch.id
+            remind_at, snooze_until, fmt_dt(now), patch.id
         ],
     )?;
     Ok(())
 }
 
-pub fn delete_task(conn: &Connection, id: i64) -> rusqlite::Result<()> {
-    conn.execute("DELETE FROM tasks WHERE id = ?1", params![id])?;
+/// 软删除：保留行，列表和提醒都看不到；6 秒内可以撤销。
+pub fn delete_task(conn: &Connection, id: i64, now: NaiveDateTime) -> rusqlite::Result<()> {
+    // 如果删的是某一轮的「下一轮」，先把父任务的链接断开，避免撤销父任务时误删别的记录。
+    conn.execute(
+        "UPDATE tasks SET repeat_next_id = NULL WHERE repeat_next_id = ?1",
+        [id],
+    )?;
+    conn.execute(
+        "UPDATE tasks SET deleted_at = ?1, repeat_next_id = NULL, updated_at = ?1 WHERE id = ?2",
+        params![fmt_dt(now), id],
+    )?;
     Ok(())
 }
 
-/// 勾选/取消。勾选循环任务时会生成下一次。
+pub fn restore_task(conn: &Connection, id: i64, now: NaiveDateTime) -> rusqlite::Result<()> {
+    conn.execute(
+        "UPDATE tasks SET deleted_at = NULL, updated_at = ?1 WHERE id = ?2",
+        params![fmt_dt(now), id],
+    )?;
+    Ok(())
+}
+
+/// 勾选/取消。勾选循环任务时会生成下一次；撤销时会回收还没完成的下一轮。
 pub fn set_completed(conn: &Connection, id: i64, done: bool, now: NaiveDateTime) -> rusqlite::Result<()> {
+    let Some(t) = get_task(conn, id)? else {
+        return Ok(());
+    };
+
     if !done {
+        // 撤销完成时，如果下一轮已经生成且还没被完成，把它回收掉，
+        // 同时把累计次数减回去，保证「完成 → 撤销」不留下重复任务。
+        let next_id: Option<i64> = conn
+            .query_row(
+                "SELECT repeat_next_id FROM tasks WHERE id = ?1",
+                [id],
+                |r| r.get(0),
+            )
+            .optional()?
+            .flatten();
+        if let Some(next_id) = next_id {
+            if let Some(next) = get_task(conn, next_id)? {
+                if next.completed {
+                    return Err(rusqlite::Error::InvalidParameterName(
+                        "下一轮已经完成，无法撤销本次完成".into(),
+                    ));
+                }
+                conn.execute(
+                    "DELETE FROM tasks WHERE id = ?1 AND completed = 0",
+                    [next_id],
+                )?;
+            }
+        }
+        let count = if t.repeat_rule.is_some() {
+            (t.repeat_done_count - 1).max(0)
+        } else {
+            t.repeat_done_count
+        };
+        let last = if count == 0 {
+            None
+        } else {
+            t.repeat_last_done_at.clone()
+        };
         conn.execute(
-            "UPDATE tasks SET completed = 0, completed_at = NULL, reminded = 0, nag_at = NULL, updated_at = ?1 WHERE id = ?2",
-            params![fmt_dt(now), id],
+            "UPDATE tasks SET completed = 0, completed_at = NULL, reminded = 0, nag_at = NULL,
+                    repeat_done_count = ?1, repeat_last_done_at = ?2, repeat_next_id = NULL,
+                    updated_at = ?3 WHERE id = ?4",
+            params![count, last, fmt_dt(now), id],
         )?;
         recompute_for(conn, id)?;
         return Ok(());
     }
-    let Some(t) = get_task(conn, id)? else {
+
+    if t.completed {
         return Ok(());
-    };
+    }
+    let mut repeat_done_count = t.repeat_done_count;
+    let mut repeat_last_done_at = t.repeat_last_done_at.clone();
+    if t.repeat_rule.is_some() {
+        repeat_done_count += 1;
+        repeat_last_done_at = Some(fmt_dt(now));
+    }
     conn.execute(
-        "UPDATE tasks SET completed = 1, completed_at = ?1, nag_at = NULL, remind_at = NULL, updated_at = ?1 WHERE id = ?2",
-        params![fmt_dt(now), id],
+        "UPDATE tasks SET completed = 1, completed_at = ?1, nag_at = NULL, remind_at = NULL,
+                repeat_done_count = ?2, repeat_last_done_at = ?3, repeat_next_id = NULL,
+                updated_at = ?1 WHERE id = ?4",
+        params![fmt_dt(now), repeat_done_count, repeat_last_done_at, id],
     )?;
 
     if let Some(rule) = t.repeat_rule.clone() {
@@ -589,22 +812,34 @@ pub fn set_completed(conn: &Connection, id: i64, done: bool, now: NaiveDateTime)
         );
         conn.execute(
             "INSERT INTO tasks (list_id, title, notes, due_date, due_time, remind_offset, remind_at,
-                                reminded, priority, completed, created_at, updated_at, defer_count, repeat_rule)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, 0, ?8, 0, ?9, ?9, 0, ?10)",
+                                reminded, priority, completed, created_at, updated_at, defer_count, repeat_rule,
+                                repeat_done_count, repeat_last_done_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, 0, ?8, 0, ?9, ?9, 0, ?10, ?11, ?12)",
             params![
                 t.list_id, t.title, t.notes, next_date, next_time, t.remind_offset, remind_at,
-                t.priority, fmt_dt(now), rule
+                t.priority, fmt_dt(now), rule, repeat_done_count, repeat_last_done_at
             ],
+        )?;
+        let next_id = conn.last_insert_rowid();
+        conn.execute(
+            "UPDATE tasks SET repeat_next_id = ?1 WHERE id = ?2",
+            params![next_id, id],
         )?;
     }
     Ok(())
 }
 
-/// 稍后 N 分钟：只推 remind_at，不动 due
+/// 稍后 N 分钟：只把当前这一轮的提醒和列表显示时间推后，不改原定截止日期。
+/// 这样循环任务完成时仍按原计划生成下一轮，不会被延后时间带跑。
 pub fn snooze(conn: &Connection, id: i64, minutes: i64, now: NaiveDateTime) -> rusqlite::Result<()> {
+    let Some(t) = get_task(conn, id)? else { return Ok(()) };
+    if t.completed {
+        return Ok(());
+    }
     let at = fmt_dt(now + Duration::minutes(minutes.max(1)));
     conn.execute(
-        "UPDATE tasks SET remind_at = ?1, reminded = 0, nag_at = NULL, updated_at = ?2 WHERE id = ?3",
+        "UPDATE tasks SET snooze_until = ?1, remind_at = ?1, reminded = 0, nag_at = NULL, updated_at = ?2
+          WHERE id = ?3 AND completed = 0",
         params![at, fmt_dt(now), id],
     )?;
     Ok(())
@@ -629,7 +864,7 @@ pub fn reschedule(
     let remind_at = compute_remind_at(date.as_deref(), time.as_deref(), offset, &settings.default_clock);
     conn.execute(
         "UPDATE tasks SET due_date = ?1, due_time = ?2, remind_offset = ?3, remind_at = ?4,
-                reminded = 0, nag_at = NULL, defer_count = defer_count + 1,
+                snooze_until = NULL, reminded = 0, nag_at = NULL, defer_count = defer_count + 1,
                 orig_due_date = ?5, updated_at = ?6
           WHERE id = ?7",
         params![date, time, offset, remind_at, orig, fmt_dt(now), id],
@@ -641,7 +876,7 @@ pub fn reschedule(
 pub fn due_reminders(conn: &Connection, now: NaiveDateTime) -> rusqlite::Result<Vec<Task>> {
     let mut stmt = conn.prepare(&format!(
         "{TASK_SELECT}
-         WHERE t.completed = 0 AND (
+         WHERE t.completed = 0 AND t.deleted_at IS NULL AND (
              (t.reminded = 0 AND t.remind_at IS NOT NULL AND t.remind_at <= ?1)
              OR (t.nag_at IS NOT NULL AND t.nag_at <= ?1)
          )
@@ -869,15 +1104,89 @@ mod tests {
     }
 
     #[test]
-    fn snooze_pushes_remind_only() {
+    fn snooze_overrides_display_without_moving_due() {
         let conn = mem();
         let now = NaiveDateTime::parse_from_str("2026-12-03 09:00", "%Y-%m-%d %H:%M").unwrap();
         let id = create_task(&conn, "十点开会", now).unwrap();
         snooze(&conn, id, 30, now).unwrap();
         let t = get_task(&conn, id).unwrap().unwrap();
         assert_eq!(t.due_time.as_deref(), Some("10:00"));
+        assert_eq!(t.snooze_until.as_deref(), Some("2026-12-03 09:30:00"));
         assert_eq!(t.remind_at.as_deref(), Some("2026-12-03 09:30:00"));
         assert_eq!(t.defer_count, 0);
+    }
+
+    #[test]
+    fn changing_due_time_clears_snooze() {
+        let conn = mem();
+        let now = NaiveDateTime::parse_from_str("2026-12-03 09:00", "%Y-%m-%d %H:%M").unwrap();
+        let id = create_task(&conn, "十点开会", now).unwrap();
+        snooze(&conn, id, 30, now).unwrap();
+        update_task(
+            &conn,
+            &TaskPatch {
+                id,
+                due_time: Some(Some("11:00".into())),
+                ..Default::default()
+            },
+            now,
+        )
+        .unwrap();
+        let t = get_task(&conn, id).unwrap().unwrap();
+        assert!(t.snooze_until.is_none());
+        assert_eq!(t.remind_at.as_deref(), Some("2026-12-03 10:45:00"));
+    }
+
+    #[test]
+    fn editing_title_keeps_current_snooze() {
+        let conn = mem();
+        let now = NaiveDateTime::parse_from_str("2026-12-03 09:00", "%Y-%m-%d %H:%M").unwrap();
+        let id = create_task(&conn, "十点开会", now).unwrap();
+        snooze(&conn, id, 30, now).unwrap();
+        update_task(
+            &conn,
+            &TaskPatch {
+                id,
+                title: Some("十点开会（改标题）".into()),
+                ..Default::default()
+            },
+            now,
+        )
+        .unwrap();
+        let t = get_task(&conn, id).unwrap().unwrap();
+        assert_eq!(t.title, "十点开会（改标题）");
+        assert_eq!(t.snooze_until.as_deref(), Some("2026-12-03 09:30:00"));
+        assert_eq!(t.remind_at.as_deref(), Some("2026-12-03 09:30:00"));
+    }
+
+    #[test]
+    fn repeat_next_uses_original_plan_after_snooze() {
+        let conn = mem();
+        let created = NaiveDateTime::parse_from_str("2026-12-03 09:05", "%Y-%m-%d %H:%M").unwrap();
+        let id = create_task(&conn, "每天 10:00 站会", created).unwrap();
+        let snoozed_at = NaiveDateTime::parse_from_str("2026-12-03 10:05", "%Y-%m-%d %H:%M").unwrap();
+        snooze(&conn, id, 30, snoozed_at).unwrap();
+        let snoozed = get_task(&conn, id).unwrap().unwrap();
+        assert_eq!(snoozed.due_date.as_deref(), Some("2026-12-03"));
+        assert_eq!(snoozed.due_time.as_deref(), Some("10:00"));
+        assert_eq!(snoozed.snooze_until.as_deref(), Some("2026-12-03 10:35:00"));
+
+        set_completed(
+            &conn,
+            id,
+            true,
+            NaiveDateTime::parse_from_str("2026-12-03 10:36", "%Y-%m-%d %H:%M").unwrap(),
+        )
+        .unwrap();
+        let all = tasks(&conn).unwrap();
+        let next = all
+            .iter()
+            .find(|x| !x.completed && x.id != id)
+            .unwrap();
+        // 下一轮仍按原定 10:00 排，不被 snooze 的 10:35 带跑。
+        assert_eq!(next.due_date.as_deref(), Some("2026-12-04"));
+        assert_eq!(next.due_time.as_deref(), Some("10:00"));
+        assert!(next.snooze_until.is_none());
     }
 
     #[test]
@@ -885,12 +1194,14 @@ mod tests {
         let conn = mem();
         let now = NaiveDateTime::parse_from_str("2026-12-03 09:00", "%Y-%m-%d %H:%M").unwrap();
         let id = create_task(&conn, "十点开会", now).unwrap();
+        snooze(&conn, id, 10, now).unwrap();
         reschedule(&conn, id, Some("2026-12-04".into()), Some("15:00".into()), now).unwrap();
         let t = get_task(&conn, id).unwrap().unwrap();
         assert_eq!(t.due_date.as_deref(), Some("2026-12-04"));
         assert_eq!(t.defer_count, 1);
         assert_eq!(t.orig_due_date.as_deref(), Some("2026-12-03"));
         assert_eq!(t.remind_at.as_deref(), Some("2026-12-04 14:45:00"));
+        assert!(t.snooze_until.is_none());
     }
 
     #[test]
@@ -962,7 +1273,8 @@ mod tests {
     }
 
     #[test]
-    fn completing_repeat_spawns_next() {        let conn = mem();
+    fn completing_repeat_spawns_next() {
+        let conn = mem();
         let now = NaiveDateTime::parse_from_str("2026-12-03 08:00", "%Y-%m-%d %H:%M").unwrap();
         let id = create_task(&conn, "每天 09:00 背单词", now).unwrap();
         let t = get_task(&conn, id).unwrap().unwrap();
@@ -972,5 +1284,145 @@ mod tests {
         assert_eq!(all.len(), 2);
         let next = all.iter().find(|x| !x.completed).unwrap();
         assert_eq!(next.due_date.as_deref(), Some("2026-12-04"));
+    }
+
+    #[test]
+    fn repeat_completion_count_and_last_time_follow_next() {
+        let conn = mem();
+        let at = |s: &str| NaiveDateTime::parse_from_str(s, "%Y-%m-%d %H:%M").unwrap();
+        let id = create_task(&conn, "每天 09:00 背单词", at("2026-12-03 08:00")).unwrap();
+
+        set_completed(&conn, id, true, at("2026-12-03 08:30")).unwrap();
+        let all = tasks(&conn).unwrap();
+        let done = all.iter().find(|x| x.id == id).unwrap();
+        assert_eq!(done.repeat_done_count, 1);
+        assert_eq!(done.repeat_last_done_at.as_deref(), Some("2026-12-03 08:30:00"));
+        let next = all.iter().find(|x| !x.completed).unwrap();
+        assert_eq!(next.repeat_done_count, 1);
+        assert_eq!(next.repeat_last_done_at.as_deref(), Some("2026-12-03 08:30:00"));
+
+        set_completed(&conn, next.id, true, at("2026-12-04 08:40")).unwrap();
+        let all = tasks(&conn).unwrap();
+        let done2 = all.iter().find(|x| x.id == next.id).unwrap();
+        assert_eq!(done2.repeat_done_count, 2);
+        assert_eq!(
+            done2.repeat_last_done_at.as_deref(),
+            Some("2026-12-04 08:40:00")
+        );
+        let next2 = all
+            .iter()
+            .find(|x| !x.completed && x.title == "背单词")
+            .unwrap();
+        assert_eq!(next2.repeat_done_count, 2);
+        assert_eq!(
+            next2.repeat_last_done_at.as_deref(),
+            Some("2026-12-04 08:40:00")
+        );
+    }
+
+    #[test]
+    fn undoing_repeat_completion_reclaims_spawned_next() {
+        let conn = mem();
+        let at = |s: &str| NaiveDateTime::parse_from_str(s, "%Y-%m-%d %H:%M").unwrap();
+        let id = create_task(&conn, "每天 09:00 背单词", at("2026-12-03 08:00")).unwrap();
+
+        set_completed(&conn, id, true, at("2026-12-03 08:30")).unwrap();
+        assert_eq!(tasks(&conn).unwrap().len(), 2);
+        let next_id: i64 = conn
+            .query_row("SELECT repeat_next_id FROM tasks WHERE id = ?1", [id], |r| r.get(0))
+            .unwrap();
+        assert!(get_task(&conn, next_id).unwrap().is_some());
+
+        set_completed(&conn, id, false, at("2026-12-03 08:31")).unwrap();
+        let all = tasks(&conn).unwrap();
+        assert_eq!(all.len(), 1);
+        let original = all.iter().find(|x| x.id == id).unwrap();
+        assert!(!original.completed);
+        assert_eq!(original.repeat_done_count, 0);
+        assert!(original.repeat_last_done_at.is_none());
+        let next_id: Option<i64> = conn
+            .query_row("SELECT repeat_next_id FROM tasks WHERE id = ?1", [id], |r| r.get(0))
+            .unwrap();
+        assert!(next_id.is_none());
+
+        // 再完成一次，仍然只生成一条下一轮，计数从 1 重新开始
+        set_completed(&conn, id, true, at("2026-12-03 08:32")).unwrap();
+        let all = tasks(&conn).unwrap();
+        assert_eq!(all.len(), 2);
+        assert_eq!(
+            all.iter().find(|x| x.id == id).unwrap().repeat_done_count,
+            1
+        );
+    }
+
+    #[test]
+    fn undoing_repeat_completion_refuses_when_next_is_done() {
+        let conn = mem();
+        let at = |s: &str| NaiveDateTime::parse_from_str(s, "%Y-%m-%d %H:%M").unwrap();
+        let id = create_task(&conn, "每天 09:00 背单词", at("2026-12-03 08:00")).unwrap();
+        set_completed(&conn, id, true, at("2026-12-03 08:30")).unwrap();
+        let next_id: i64 = conn
+            .query_row("SELECT repeat_next_id FROM tasks WHERE id = ?1", [id], |r| r.get(0))
+            .unwrap();
+        set_completed(&conn, next_id, true, at("2026-12-04 08:30")).unwrap();
+        assert!(set_completed(&conn, id, false, at("2026-12-04 08:31")).is_err());
+    }
+
+    #[test]
+    fn list_crud_moves_tasks_to_fallback() {
+        let conn = mem();
+        let first = lists(&conn).unwrap()[0].id;
+        let work = create_list(&conn, "工作", "#123456").unwrap();
+        update_list(&conn, work, "工作台", "#654321").unwrap();
+        let rows = lists(&conn).unwrap();
+        assert!(rows.iter().any(|l| l.id == work && l.name == "工作台" && l.color == "#654321"));
+
+        let id = create_task_with_timing_in_list(
+            &conn,
+            "写周报",
+            None,
+            None,
+            Some(work),
+            NaiveDateTime::parse_from_str("2026-12-03 09:00", "%Y-%m-%d %H:%M").unwrap(),
+        )
+        .unwrap();
+        assert_eq!(get_task(&conn, id).unwrap().unwrap().list_id, Some(work));
+
+        delete_list(&conn, work).unwrap();
+        assert!(!lists(&conn).unwrap().iter().any(|l| l.id == work));
+        assert_eq!(get_task(&conn, id).unwrap().unwrap().list_id, Some(first));
+    }
+
+    #[test]
+    fn soft_delete_hides_task_and_restore_brings_it_back() {
+        let conn = mem();
+        let now = NaiveDateTime::parse_from_str("2026-12-03 09:00", "%Y-%m-%d %H:%M").unwrap();
+        let id = create_task(&conn, "买牛奶", now).unwrap();
+        delete_task(&conn, id, now).unwrap();
+        assert!(get_task(&conn, id).unwrap().is_none());
+        assert!(tasks(&conn).unwrap().is_empty());
+        restore_task(&conn, id, now).unwrap();
+        assert!(get_task(&conn, id).unwrap().is_some());
+        assert_eq!(tasks(&conn).unwrap().len(), 1);
+    }
+
+    #[test]
+    fn default_remind_none_creates_task_without_reminder() {
+        let conn = mem();
+        let mut s = get_settings(&conn);
+        s.default_remind = -1;
+        save_settings(&conn, &s).unwrap();
+        let now = NaiveDateTime::parse_from_str("2026-12-03 09:00", "%Y-%m-%d %H:%M").unwrap();
+        let id = create_task(&conn, "十点开会", now).unwrap();
+        let t = get_task(&conn, id).unwrap().unwrap();
+        assert!(t.remind_offset.is_none());
+        assert!(t.remind_at.is_none());
+
+        // 子日循环也不能绕过「不提醒」
+        let id = create_task(&conn, "每 30 分钟 喝水", now).unwrap();
+        let t = get_task(&conn, id).unwrap().unwrap();
+        assert_eq!(t.repeat_rule.as_deref(), Some("interval:30:min"));
+        assert!(t.remind_offset.is_none());
+        assert!(t.remind_at.is_none());
     }
 }

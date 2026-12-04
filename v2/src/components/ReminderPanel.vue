@@ -33,6 +33,8 @@ const accent = computed<AccentKey>(() => {
   return k && Object.prototype.hasOwnProperty.call(ACCENTS, k) ? k : 'teal'
 })
 const theme = computed(() => buildTheme(accent.value))
+const uiLocale = { ...zhCN, DatePicker: { ...zhCN.DatePicker, now: '今天' } }
+const dateLocale = dateZhCN
 
 watchEffect(() => {
   for (const [k, v] of Object.entries(theme.value.cssVars)) {
@@ -188,7 +190,7 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <NConfigProvider :theme-overrides="theme.overrides" :locale="zhCN" :date-locale="dateZhCN">
+  <NConfigProvider :theme-overrides="theme.overrides" :locale="uiLocale" :date-locale="dateLocale">
     <div ref="panelEl" class="panel">
       <ReminderCard
         v-for="t in items"

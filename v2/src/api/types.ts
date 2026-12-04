@@ -20,6 +20,12 @@ export interface Task {
   deferCount: number
   origDueDate: string | null
   repeatRule: string | null
+  /** 这条循环任务累计完成次数 */
+  repeatDoneCount: number
+  /** 最近一次完成时间 */
+  repeatLastDoneAt: string | null
+  /** 点“稍后提醒”后的下一次提醒时间；只覆盖显示和逾期判断 */
+  snoozeUntil: string | null
 }
 
 export interface TaskList {
@@ -65,6 +71,13 @@ export interface Parsed {
 export interface TaskTiming {
   dueDate: string | null
   dueTime: string | null
+}
+
+export interface BackupInfo {
+  path: string
+  name: string
+  size: number
+  modified: string
 }
 
 export interface TaskPatch {

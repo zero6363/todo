@@ -2,6 +2,7 @@ import { computed, reactive } from 'vue'
 import { api } from '@/api'
 import type { Settings, Task, TaskList, TaskPatch, TaskTiming } from '@/api/types'
 import { ymd } from '@/lib/date'
+import { effectiveDate } from '@/lib/taskTime'
 
 export type FilterKind = 'today' | 'all' | 'done' | 'list'
 export interface Filter {
@@ -29,9 +30,12 @@ export const state = reactive({
   dbPath: '',
   filter: { kind: 'all' } as Filter,
   searchQuery: '',
+  /** 搜索时是否跨当前视图（默认只在当前视图里搜） */
+  searchAll: false,
   selectedId: null as number | null,
   reminders: [] as Task[],
   undo: null as { taskId: number; title: string } | null,
+  undoDelete: null as { taskId: number; title: string } | null,
   nowTs: Date.now(),
   settingsOpen: false
 })
@@ -50,31 +54,41 @@ export const currentTitle = computed(() => {
 export const counts = computed(() => {
   const today = ymd(new Date(state.nowTs))
   let todayN = 0
+  let undatedN = 0
   let allN = 0
   let doneN = 0
   const byList: Record<number, number> = {}
+  const doneByList: Record<number, number> = {}
   for (const t of state.tasks) {
     if (t.completed) {
       doneN++
+      if (t.listId) doneByList[t.listId] = (doneByList[t.listId] ?? 0) + 1
       continue
     }
     allN++
     if (t.listId) byList[t.listId] = (byList[t.listId] ?? 0) + 1
-    if (t.dueDate && t.dueDate <= today) todayN++
-    if (!t.dueDate) todayN++
+    const date = effectiveDate(t)
+    if (date && date <= today) todayN++
+    if (!date) {
+      todayN++
+      undatedN++
+    }
   }
-  return { today: todayN, all: allN, done: doneN, byList }
+  return { today: todayN, undated: undatedN, all: allN, done: doneN, byList, doneByList }
 })
 
 export const visibleTasks = computed(() => {
   const today = ymd(new Date(state.nowTs))
   const terms = state.searchQuery.trim().toLocaleLowerCase().split(/\s+/).filter(Boolean)
+  const searching = terms.length > 0
   return state.tasks.filter((t) => {
     let inView = false
     switch (state.filter.kind) {
-      case 'today':
-        inView = !t.completed && (!t.dueDate || t.dueDate <= today)
+      case 'today': {
+        const date = effectiveDate(t)
+        inView = !t.completed && (!date || date <= today)
         break
+      }
       case 'done':
         inView = t.completed
         break
@@ -85,10 +99,11 @@ export const visibleTasks = computed(() => {
         inView = !t.completed
         break
     }
-    if (!inView) return false
+    // 搜索框右侧的「全部」打开时，允许跨清单、跨状态找
+    if (!inView && !(searching && state.searchAll)) return false
     if (!terms.length) return true
 
-    const haystack = [t.title, t.notes, t.listName, t.dueDate ?? '', t.dueTime ?? '']
+    const haystack = [t.title, t.notes, t.listName, t.dueDate ?? '', t.dueTime ?? '', t.snoozeUntil ?? '']
       .join('\n')
       .toLocaleLowerCase()
     return terms.every((term) => haystack.includes(term))
@@ -138,16 +153,21 @@ export async function refresh() {
   reconcileSelection()
 }
 
-export async function addTask(text: string, timing?: TaskTiming): Promise<number | null> {
+export async function addTask(
+  text: string,
+  timing?: TaskTiming,
+  listId?: number | null
+): Promise<number | null> {
   const clean = text.trim()
   if (!clean) return null
   try {
-    const id = await api.addTask(clean, timing)
+    const id = await api.addTask(clean, timing, listId)
     await refresh()
     // 当前筛选看不到新任务（比如在「已完成」、别的清单，或搜索词把它挡住了）
     // 时切到「全部」；如果还处于搜索态，必须把搜索词一起清掉，否则新任务仍然不可见。
     if (!visibleTasks.value.some((t) => t.id === id)) {
       state.filter = { kind: 'all' }
+      state.searchAll = false
       if (state.searchQuery.trim()) state.searchQuery = ''
     }
     if (visibleTasks.value.some((t) => t.id === id)) state.selectedId = id
@@ -207,8 +227,17 @@ export function dismissUndo() {
   clearUndo()
 }
 
+let undoDeleteTimer: number | undefined
+
+function clearUndoDelete() {
+  if (undoDeleteTimer) window.clearTimeout(undoDeleteTimer)
+  undoDeleteTimer = undefined
+  state.undoDelete = null
+}
+
 export async function removeTask(id: number) {
   try {
+    const before = state.tasks.find((t) => t.id === id)
     const wasSelected = state.selectedId === id
     let fallback: number | null = null
     if (wasSelected) {
@@ -217,12 +246,54 @@ export async function removeTask(id: number) {
       fallback = list[idx + 1]?.id ?? list[idx - 1]?.id ?? null
     }
     if (state.undo?.taskId === id) clearUndo()
+    clearUndoDelete()
     await api.deleteTask(id)
     if (wasSelected) state.selectedId = fallback
     await refresh()
+    state.undoDelete = { taskId: id, title: before?.title ?? '这条任务' }
+    undoDeleteTimer = window.setTimeout(() => {
+      state.undoDelete = null
+      undoDeleteTimer = undefined
+    }, 8000)
   } catch (e) {
     state.error = String(e)
   }
+}
+
+export async function undoDeleteTask() {
+  const pending = state.undoDelete
+  if (!pending) return
+  clearUndoDelete()
+  try {
+    await api.restoreTask(pending.taskId)
+    await refresh()
+    state.selectedId = pending.taskId
+  } catch (e) {
+    state.error = String(e)
+  }
+}
+
+export function dismissUndoDelete() {
+  clearUndoDelete()
+}
+
+export async function createList(name: string, color: string) {
+  const id = await api.createList(name, color)
+  await refresh()
+  return id
+}
+
+export async function updateList(id: number, name: string, color: string) {
+  await api.updateList(id, name, color)
+  await refresh()
+}
+
+export async function deleteList(id: number) {
+  await api.deleteList(id)
+  if (state.filter.kind === 'list' && state.filter.listId === id) {
+    state.filter = { kind: 'all' }
+  }
+  await refresh()
 }
 
 export async function snoozeTask(id: number, minutes: number) {

@@ -1,6 +1,6 @@
 [package]
 name = "qingdaiban"
-version = "2.2.0"
+version = "2.3.1"
 description = "轻待办 · Windows 本地待办"
 edition = "2021"
 rust-version = "1.77"
@@ -23,5 +23,5 @@ qingdaiban-core = { path = "../crates/core" }
 tauri-plugin-single-instance = "2"
 
 [target.'cfg(windows)'.dependencies]
-windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_UI_WindowsAndMessaging"] }
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_UI_WindowsAndMessaging", "Win32_System_Diagnostics_Debug"] }
 winreg = "0.56"

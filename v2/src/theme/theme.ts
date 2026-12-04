@@ -15,7 +15,7 @@ export const LAYOUT = {
   titleBar: 38,
   detailPanel: 364,
   rail: 236,
-  rowHeight: 58,
+  rowHeight: 52,
   spineX: 76,
   titleX: 92
 } as const
@@ -67,9 +67,9 @@ export const ACCENTS: Record<AccentKey, AccentPalette> = {
   }
 }
 
-const INK = { 1: '#0F2322', 2: '#3A4B4A', 3: '#6B7D7C' } as const
+const INK = { 1: '#0F2322', 2: '#3A4B4A', 3: '#5D6E6D' } as const
 /** 白主题的文字也去绿：纯中性灰阶 */
-const INK_NEUTRAL = { 1: '#141518', 2: '#41444A', 3: '#7A7E86' } as const
+const INK_NEUTRAL = { 1: '#141518', 2: '#41444A', 3: '#656971' } as const
 
 function inkFor(accent: AccentKey) {
   return accent === 'white' ? INK_NEUTRAL : INK

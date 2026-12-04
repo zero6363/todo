@@ -1,11 +1,12 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
-import { NButton, NDatePicker, NInput, NPopconfirm, NSelect, NSwitch, NTimePicker } from 'naive-ui'
+import { NButton, NDatePicker, NInput, NInputNumber, NPopconfirm, NSelect, NSwitch, NTimePicker } from 'naive-ui'
 import { api } from '@/api'
 import type { Parsed, Task, TaskPatch } from '@/api/types'
 import DetailOverview from '@/components/DetailOverview.vue'
 import { removeTask, state, toggleTask, updateTask } from '@/stores/app'
-import { addDays, humanDate, parseStamp, ymd } from '@/lib/date'
+import { addDays, hm, humanDate, parseStamp, ymd } from '@/lib/date'
+import { isSnoozed } from '@/lib/taskTime'
 import { baseRule as repeatBase, isDoneBased, repeatOptions } from '@/lib/repeat'
 
 const props = defineProps<{ task: Task | null; nowTs: number }>()
@@ -193,22 +194,34 @@ const remindOptions = computed(() => {
   )
 })
 
-const remindValue = computed(() => (task.value?.remindOffset === null || task.value?.remindOffset === undefined ? 'none' : task.value.remindOffset))
+const remindValue = computed(() =>
+  completed.value || task.value?.remindOffset === null || task.value?.remindOffset === undefined
+    ? 'none'
+    : task.value.remindOffset
+)
 
 const remindHint = computed(() => {
   const t = task.value
   if (!t) return '到点不会有提醒'
-  if (t.completed) return '已完成，不会提醒'
+  if (t.completed) return '不提醒'
   if (!t.remindAt) return '到点不会有提醒'
   const at = parseStamp(t.remindAt)
   const when = `${humanDate(ymd(at), new Date(props.nowTs))} ${String(at.getHours()).padStart(2, '0')}:${String(at.getMinutes()).padStart(2, '0')}`
-  return at.getTime() < props.nowTs ? `提醒时间已过：${when}` : `将在 ${when} 提醒`
+  if (at.getTime() < props.nowTs) return `提醒时间已过：${when}`
+  return `${isSnoozed(t) ? '已延后到' : '将在'} ${when} 提醒`
 })
 
 const repeatRule = computed(() => task.value?.repeatRule ?? '')
 const baseRepeat = computed(() => repeatBase(repeatRule.value))
 const doneBased = computed(() => isDoneBased(repeatRule.value))
 const repeatValue = computed(() => baseRepeat.value)
+const repeatDoneText = computed(() => {
+  const t = task.value
+  if (!t || !t.repeatRule || t.repeatDoneCount <= 0) return ''
+  if (!t.repeatLastDoneAt) return `累计完成 ${t.repeatDoneCount} 次`
+  const at = parseStamp(t.repeatLastDoneAt)
+  return `累计完成 ${t.repeatDoneCount} 次 · 最近 ${humanDate(ymd(at), new Date(props.nowTs))} ${hm(at)}`
+})
 const priorityValue = computed(() => task.value?.priority ?? 0)
 
 const priorityOptions = [
@@ -217,6 +230,21 @@ const priorityOptions = [
   { label: '中', value: 2 },
   { label: '高', value: 3 }
 ]
+
+const customDays = ref(3)
+const customOpen = ref(false)
+const customVisible = computed(() => customOpen.value || /^interval:\d+:day$/.test(baseRepeat.value))
+watch(
+  () => props.task?.id,
+  () => {
+    customOpen.value = false
+  }
+)
+function applyCustomRepeat() {
+  if (!task.value) return
+  const n = Math.max(1, Math.min(365, Math.round(customDays.value || 1)))
+  patch({ id: task.value.id, repeatRule: doneBased.value ? `done:interval:${n}:day` : `interval:${n}:day` })
+}
 
 const listOptions = computed(() => state.lists.map((l) => ({ label: l.name, value: l.id })))
 
@@ -286,6 +314,11 @@ function setRemind(v: string | number) {
 }
 function setRepeat(v: string) {
   if (!task.value) return
+  if (v === 'custom') {
+    customOpen.value = true
+    return
+  }
+  customOpen.value = false
   if (v === '') {
     patch({ id: task.value.id, repeatRule: null })
     return
@@ -433,7 +466,8 @@ function setList(v: number) {
               :options="repeatOptions(repeatValue)"
               size="small"
               :disabled="completed"
-              :menu-props="{ style: 'max-height: 240px; overflow-y: auto;' }"
+              :virtual-scroll="false"
+              :menu-props="{ style: 'max-height: 300px;' }"
               class="fcontrol"
               @update:value="setRepeat"
             />
@@ -441,6 +475,34 @@ function setList(v: number) {
               <NSwitch :value="doneBased" size="small" :disabled="completed" @update:value="setRepeatMode" />
               <span class="fmode-t">{{ doneBased ? '按完成算' : '按日程算' }}</span>
               <span class="fmode-h">{{ doneBased ? '勾完那一刻起排下一次' : '顺着原定日期往后排' }}</span>
+            </div>
+            <button
+              v-if="!customVisible"
+              class="fcustom-link"
+              :disabled="completed"
+              @click="customOpen = true"
+            >
+              自定义间隔
+            </button>
+            <div v-if="customVisible" class="fcustom">
+              <span>每</span>
+              <NInputNumber
+                v-model:value="customDays"
+                size="tiny"
+                :min="1"
+                :max="365"
+                :disabled="completed"
+                class="fcustom-n"
+              />
+              <span>天</span>
+              <button class="fcustom-btn" :disabled="completed" title="按当前循环模式应用" @click="applyCustomRepeat">
+                应用
+              </button>
+              <span class="fcustom-h">自定义间隔</span>
+            </div>
+            <div v-if="repeatDoneText" class="fstats" title="每完成一轮循环自动累计">
+              <span class="fstats-dot" />
+              <span>{{ repeatDoneText }}</span>
             </div>
           </div>
         </div>
@@ -455,6 +517,7 @@ function setList(v: number) {
                 class="segbtn"
                 :class="{ on: priorityValue === o.value }"
                 :data-p="o.value"
+                :disabled="completed"
                 @click="setPriority(o.value)"
               >
                 {{ o.label }}
@@ -470,6 +533,7 @@ function setList(v: number) {
               :value="task.listId"
               :options="listOptions"
               size="small"
+              :disabled="completed"
               class="fcontrol"
               @update:value="setList"
             />
@@ -498,12 +562,12 @@ function setList(v: number) {
       </div>
 
       <div class="foot">
-        <NButton size="small" type="primary" title="标题和备注失焦后自动保存；点此立即保存" @click="saveNow">保存</NButton>
+        <NButton size="small" type="primary" title="标题和备注失焦后自动保存；点此立即保存" @click="saveNow">保存修改</NButton>
         <NButton size="small" @click="toggleTask(task.id, !task.completed)">
           {{ task.completed ? '取消完成' : '完成' }}
         </NButton>
         <span class="saved" :class="{ flash: savedFlash }" title="标题和备注失焦后自动保存">
-          {{ savedFlash ? '已保存' : '自动保存' }}
+          {{ savedFlash ? '已保存' : '标题/备注自动保存' }}
         </span>
         <span class="spacer" />
         <span class="kbd" title="也可以按 Ctrl+S">Ctrl+S</span>
@@ -515,7 +579,7 @@ function setList(v: number) {
           <template #trigger>
             <NButton size="small" quaternary type="error">删除</NButton>
           </template>
-          删除这条任务？删除后不能撤销。
+          删除这条任务？删除后 8 秒内可以撤销。
         </NPopconfirm>
       </div>
     </template>
@@ -626,6 +690,70 @@ function setList(v: number) {
   font-size: 11px;
   color: var(--ink-3);
 }
+.fstats {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 6px;
+  font-size: 11px;
+  color: var(--ink-3);
+}
+.fstats-dot {
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: var(--accent);
+  opacity: 0.6;
+}
+.fcustom {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 7px;
+  font-size: 11px;
+  color: var(--ink-3);
+}
+.fcustom-link {
+  display: block;
+  margin: 3px 0 0 auto;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--ink-3);
+  font-size: 10.5px;
+  cursor: default;
+}
+.fcustom-link:hover:not(:disabled) {
+  color: var(--accent);
+}
+.fcustom-link:disabled {
+  opacity: 0.45;
+}
+.fcustom-n {
+  width: 58px;
+}
+.fcustom-btn {
+  height: 22px;
+  padding: 0 7px;
+  border: 1px solid var(--hair-2);
+  border-radius: 4px;
+  background: transparent;
+  color: var(--ink-2);
+  font-size: 11px;
+  cursor: default;
+}
+.fcustom-btn:hover:not(:disabled) {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+.fcustom-btn:disabled {
+  opacity: 0.45;
+}
+.fcustom-h {
+  margin-left: auto;
+  font-size: 10.5px;
+  opacity: 0.8;
+}
 .fhint {
   font-size: 11px;
   color: var(--ink-3);
@@ -700,7 +828,7 @@ function setList(v: number) {
 .quick {
   display: flex;
   flex-wrap: wrap;
-  gap: 5px 4px;
+  gap: 5px 3px;
   margin-top: 6px;
 }
 .times .qchip {
@@ -713,7 +841,7 @@ function setList(v: number) {
   color: var(--ink-2);
   font-size: 11.5px;
   border-radius: 999px;
-  padding: 1px 9px;
+  padding: 1px 7px;
   cursor: default;
 }
 .qchip:hover {
@@ -749,6 +877,10 @@ function setList(v: number) {
 }
 .segbtn:hover {
   color: var(--ink-1);
+}
+.segbtn:disabled {
+  opacity: 0.45;
+  cursor: default;
 }
 .segbtn.on {
   background: var(--bg);

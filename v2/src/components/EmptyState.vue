@@ -2,14 +2,22 @@
 import { computed } from 'vue'
 import type { FilterKind } from '@/stores/app'
 
-const props = defineProps<{ kind: FilterKind; query?: string }>()
+const props = defineProps<{ kind: FilterKind; query?: string; doneCount?: number }>()
 
 const text = computed(() => {
   const q = props.query?.trim()
   if (q) return { t: '没有找到匹配的任务', d: `没有标题、备注或清单包含「${q}」` }
   if (props.kind === 'done') return { t: '还没有完成的任务', d: '完成任务后会归档到这里' }
   if (props.kind === 'today') return { t: '今天清空了', d: '在上面写一句就加一条，例如「明天下午三点 评审」' }
-  if (props.kind === 'list') return { t: '这个清单是空的', d: '写一条，自然语言会自己落到清单里' }
+  if (props.kind === 'list') {
+    if ((props.doneCount ?? 0) > 0) {
+      return {
+        t: '这个清单没有未完成任务',
+        d: `这里还有 ${props.doneCount} 条已完成，去左侧「已完成」里回看`
+      }
+    }
+    return { t: '这个清单是空的', d: '写一条，新任务会落到当前清单' }
+  }
   return { t: '一条都没有', d: '写一句带上时间，回车就加上了' }
 })
 </script>

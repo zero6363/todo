@@ -2,6 +2,7 @@
 import { computed } from 'vue'
 import type { Task } from '@/api/types'
 import { humanDate, weekdayLabel, ymd } from '@/lib/date'
+import { effectiveAt, effectiveDate, effectiveTime } from '@/lib/taskTime'
 import { repeatLabel } from '@/lib/repeat'
 
 const props = defineProps<{
@@ -20,9 +21,9 @@ defineEmits<{
 const now = computed(() => new Date(props.nowTs))
 
 const overdue = computed(() => {
-  if (props.task.completed || !props.task.dueDate) return false
-  const time = props.task.dueTime || '23:59'
-  return new Date(`${props.task.dueDate}T${time}:00`).getTime() < props.nowTs
+  if (props.task.completed) return false
+  const at = effectiveAt(props.task)
+  return at !== null && at < props.nowTs
 })
 
 function monthDay(s: string) {
@@ -32,17 +33,20 @@ function monthDay(s: string) {
 
 const dateText = computed(() => {
   const t = props.task
-  if (!t.dueDate) return ''
-  if (props.showDate || t.dueDate !== ymd(now.value)) {
-    const base = humanDate(t.dueDate, now.value)
+  const date = effectiveDate(t)
+  if (!date) return ''
+  if (props.showDate || date !== ymd(now.value)) {
+    const base = humanDate(date, now.value)
     // 已完成列表里把“昨天”补成“昨天 · 12月3日”，回看时不用再心算日期。
     if (props.task.completed && ['今天', '昨天', '明天', '后天'].includes(base)) {
-      return `${base} · ${monthDay(t.dueDate)} ${weekdayLabel(t.dueDate)}`
+      return `${base} · ${monthDay(date)} ${weekdayLabel(date)}`
     }
     return base
   }
   return ''
 })
+
+const timeText = computed(() => effectiveTime(props.task) || '')
 
 const listText = computed(() => props.task.listName || '')
 
@@ -67,11 +71,11 @@ const priText = computed(() => (props.task.priority > 0 ? '!'.repeat(props.task.
         </svg>
       </button>
       <span class="tick" />
-      <span class="time num" :class="{ over: overdue }">{{ task.dueTime || '' }}</span>
+      <span class="time num" :class="{ over: overdue }">{{ timeText }}</span>
     </div>
 
     <div class="body">
-      <div class="title">{{ task.title }}</div>
+      <div class="title" :title="task.title">{{ task.title }}</div>
       <div class="meta">
         <span v-if="dateText" class="m date">{{ dateText }}</span>
         <span v-if="task.repeatRule" class="m">
@@ -81,9 +85,12 @@ const priText = computed(() => (props.task.priority > 0 ? '!'.repeat(props.task.
           </svg>
           {{ repeatLabel(task.repeatRule) }}
         </span>
+        <span v-if="task.repeatRule && task.repeatDoneCount > 0" class="m done-count">
+          累计 {{ task.repeatDoneCount }} 次
+        </span>
         <span v-if="task.priority > 0" class="m pri" :data-p="task.priority">{{ priText }}</span>
         <span v-if="task.deferCount > 0" class="m defer">延期 {{ task.deferCount }} 次</span>
-        <span v-if="listText && showList !== false" class="m dim">{{ listText }}</span>
+        <span v-if="listText && showList !== false" class="m dim" :title="listText">{{ listText }}</span>
         <span v-if="task.notes" class="m dim note">
           <svg class="mi" viewBox="0 0 12 12" aria-hidden="true">
             <path d="M2.4 2.4h7.2v5.4L7.2 10.2H2.4z" fill="none" stroke="currentColor" stroke-width="1" stroke-linejoin="round" />
@@ -97,10 +104,12 @@ const priText = computed(() => (props.task.priority > 0 ? '!'.repeat(props.task.
 
 <style scoped>
 .row {
-  height: 58px;
+  min-height: 52px;
+  height: auto;
   display: grid;
   grid-template-columns: 92px minmax(0, 1fr);
   align-items: center;
+  padding: 6px 0;
   border-radius: 8px;
   cursor: default;
   position: relative;
@@ -114,7 +123,7 @@ const priText = computed(() => (props.task.priority > 0 ? '!'.repeat(props.task.
 .row.sel::after {
   content: '';
   position: absolute;
-  inset: 8px auto 8px 0;
+  inset: 7px auto 7px 0;
   width: 2px;
   border-radius: 2px;
   background: var(--ink-3);
@@ -175,7 +184,7 @@ const priText = computed(() => (props.task.priority > 0 ? '!'.repeat(props.task.
 }
 .body {
   min-width: 0;
-  padding-right: 18px;
+  padding: 2px 18px 2px 0;
 }
 .title {
   font-size: 14.5px;
@@ -189,12 +198,13 @@ const priText = computed(() => (props.task.priority > 0 ? '!'.repeat(props.task.
 .meta {
   display: flex;
   align-items: center;
-  gap: 10px;
+  flex-wrap: wrap;
+  gap: 2px 10px;
   margin-top: 2px;
-  height: 16px;
+  min-height: 16px;
   font-size: 11.5px;
   color: var(--ink-3);
-  overflow: hidden;
+  overflow: visible;
 }
 .m {
   display: inline-flex;
@@ -223,6 +233,10 @@ const priText = computed(() => (props.task.priority > 0 ? '!'.repeat(props.task.
 }
 .m.defer {
   color: var(--warn);
+}
+.m.done-count {
+  color: var(--ink-3);
+  opacity: 0.8;
 }
 .row.done .title {
   color: var(--ink-3);

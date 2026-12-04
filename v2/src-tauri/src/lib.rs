@@ -6,10 +6,11 @@ use std::time::Duration;
 use qingdaiban_core::db;
 use qingdaiban_core::model::{Bootstrap, Parsed, Settings, Task, TaskPatch};
 use rusqlite::Connection;
+use serde::Serialize;
 use tauri::image::Image;
 use tauri::menu::{Menu, MenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
-use tauri::{Emitter, Manager, State, WebviewUrl, WebviewWindowBuilder};
+use tauri::{Emitter, Manager, State, UserAttentionType, WebviewUrl, WebviewWindowBuilder};
 
 /// 托盘角标当前显示的数字，避免每 15 秒重画一遍图标
 static LAST_BADGE: AtomicI64 = AtomicI64::new(-1);
@@ -107,6 +108,10 @@ fn set_autostart(enabled: bool) -> Result<(), String> {
 fn open_data_dir(state: State<AppState>) -> Result<(), String> {
     let db_path = Path::new(&state.db_path);
     let dir = db_path.parent().ok_or_else(|| "找不到数据目录".to_string())?;
+    open_dir(dir)
+}
+
+fn open_dir(dir: &Path) -> Result<(), String> {
     #[cfg(target_os = "windows")]
     {
         std::process::Command::new("explorer")
@@ -158,9 +163,178 @@ fn backup_database(state: State<AppState>) -> Result<String, String> {
     Ok(target.to_string_lossy().to_string())
 }
 
+#[tauri::command]
+fn list_backups(state: State<AppState>) -> Result<Vec<BackupInfo>, String> {
+    list_backup_files(&state.db_path)
+}
+
+#[tauri::command]
+fn restore_backup(app: tauri::AppHandle, state: State<AppState>, path: String) -> Result<(), String> {
+    let backup = PathBuf::from(&path);
+    let dir = backups_dir(&state.db_path);
+    let ok = backup.exists()
+        && backup
+            .canonicalize()
+            .ok()
+            .zip(dir.canonicalize().ok())
+            .map(|(a, b)| a.starts_with(b))
+            .unwrap_or(false);
+    if !ok {
+        return Err("备份文件不在数据目录的 backups 文件夹里".into());
+    }
+    std::fs::write(restore_marker(&state.db_path), path)
+        .map_err(|e| format!("写入恢复标记失败：{e}"))?;
+    // 先让当前进程退出，下次启动时在打开数据库前替换文件。
+    app.restart();
+}
+
+#[tauri::command]
+fn export_database(state: State<AppState>) -> Result<String, String> {
+    let dir = Path::new(&state.db_path)
+        .parent()
+        .ok_or_else(|| "找不到数据目录".to_string())?
+        .join("exports");
+    std::fs::create_dir_all(&dir).map_err(|e| format!("创建导出目录失败：{e}"))?;
+    let stamp = db::now().format("%Y%m%d-%H%M%S");
+    let target = dir.join(format!("LightTodo-export-{stamp}.json"));
+    let conn = state.db.lock().map_err(|e| format!("数据库正忙：{e}"))?;
+    let data = db::bootstrap(&conn, &state.db_path).map_err(err)?;
+    let json = serde_json::to_string_pretty(&data).map_err(|e| format!("序列化失败：{e}"))?;
+    std::fs::write(&target, json).map_err(|e| format!("写导出文件失败：{e}"))?;
+    Ok(target.to_string_lossy().to_string())
+}
+
 struct AppState {
     db: Mutex<Connection>,
     db_path: String,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct BackupInfo {
+    path: String,
+    name: String,
+    size: u64,
+    modified: String,
+}
+
+fn backups_dir(db_path: &str) -> PathBuf {
+    Path::new(db_path)
+        .parent()
+        .unwrap_or_else(|| Path::new("."))
+        .join("backups")
+}
+
+fn vacuum_backup(conn: &Connection, target: &Path) -> rusqlite::Result<()> {
+    let escaped = target.to_string_lossy().replace('\'', "''");
+    conn.execute_batch(&format!("VACUUM INTO '{escaped}'"))
+}
+
+/// 启动时每天留一份自动备份，并按文件名只保留最近 7 份。
+fn auto_backup(db_path: &str, conn: &Connection) -> Result<(), String> {
+    let dir = backups_dir(db_path);
+    std::fs::create_dir_all(&dir).map_err(|e| format!("创建备份目录失败：{e}"))?;
+    let stamp = db::now().format("%Y%m%d").to_string();
+    let target = dir.join(format!("LightTodo-auto-{stamp}.db"));
+    if !target.exists() {
+        vacuum_backup(conn, &target).map_err(|e| format!("自动备份失败：{e}"))?;
+    }
+
+    let mut autos: Vec<PathBuf> = std::fs::read_dir(&dir)
+        .map_err(|e| format!("读取备份目录失败：{e}"))?
+        .filter_map(|e| e.ok().map(|x| x.path()))
+        .filter(|p| {
+            p.file_name()
+                .and_then(|s| s.to_str())
+                .map(|s| s.starts_with("LightTodo-auto-") && s.ends_with(".db"))
+                .unwrap_or(false)
+        })
+        .collect();
+    autos.sort();
+    while autos.len() > 7 {
+        if let Some(old) = autos.first().cloned() {
+            let _ = std::fs::remove_file(old);
+            autos.remove(0);
+        } else {
+            break;
+        }
+    }
+    Ok(())
+}
+
+fn list_backup_files(db_path: &str) -> Result<Vec<BackupInfo>, String> {
+    let dir = backups_dir(db_path);
+    if !dir.exists() {
+        return Ok(Vec::new());
+    }
+    let mut out = Vec::new();
+    for entry in std::fs::read_dir(&dir).map_err(|e| format!("读取备份目录失败：{e}"))? {
+        let Ok(entry) = entry else { continue };
+        let path = entry.path();
+        let name = entry.file_name().to_string_lossy().to_string();
+        if !name.ends_with(".db") {
+            continue;
+        }
+        let meta = match entry.metadata() {
+            Ok(m) => m,
+            Err(_) => continue,
+        };
+        let modified = meta
+            .modified()
+            .ok()
+            .map(|t| {
+                let dt: chrono::DateTime<chrono::Local> = t.into();
+                dt.format("%Y-%m-%d %H:%M").to_string()
+            })
+            .unwrap_or_default();
+        out.push(BackupInfo {
+            path: path.to_string_lossy().to_string(),
+            name,
+            size: meta.len(),
+            modified,
+        });
+    }
+    out.sort_by(|a, b| b.modified.cmp(&a.modified).then(b.name.cmp(&a.name)));
+    Ok(out)
+}
+
+fn restore_marker(db_path: &str) -> PathBuf {
+    PathBuf::from(format!("{db_path}.restore"))
+}
+
+/// 在打开数据库之前应用待恢复标记：先把当前库留一份，再用备份替换。
+fn apply_pending_restore(target: &Path) {
+    let marker = PathBuf::from(format!("{}.restore", target.to_string_lossy()));
+    if !marker.exists() {
+        return;
+    }
+    let Ok(raw) = std::fs::read_to_string(&marker) else {
+        return;
+    };
+    let source = PathBuf::from(raw.trim());
+    let backup_dir = backups_dir(&target.to_string_lossy());
+    let source_ok = source.exists()
+        && source
+            .canonicalize()
+            .ok()
+            .zip(backup_dir.canonicalize().ok())
+            .map(|(a, b)| a.starts_with(b))
+            .unwrap_or(false);
+    if !source_ok {
+        let _ = std::fs::remove_file(&marker);
+        return;
+    }
+    let stamp = db::now().format("%Y%m%d-%H%M%S");
+    let before = target.with_extension(format!("db.before-restore-{stamp}"));
+    if target.exists() {
+        let _ = std::fs::copy(target, &before);
+    }
+    for suffix in ["-wal", "-shm"] {
+        let _ = std::fs::remove_file(PathBuf::from(format!("{}{suffix}", target.to_string_lossy())));
+    }
+    if std::fs::copy(&source, target).is_ok() {
+        let _ = std::fs::remove_file(&marker);
+    }
 }
 
 fn user_db_path() -> PathBuf {
@@ -322,6 +496,7 @@ fn import_db_snapshot(old: &Path, target: &Path) -> bool {
 
 fn resolve_db_path() -> PathBuf {
     let path = user_db_path();
+    apply_pending_restore(&path);
     migrate_legacy_db(&path);
     path
 }
@@ -359,13 +534,15 @@ fn add_task(
     text: String,
     due_date: Option<String>,
     due_time: Option<String>,
+    list_id: Option<i64>,
 ) -> Result<i64, String> {
     let conn = state.db.lock().map_err(err)?;
-    let id = db::create_task_with_timing(
+    let id = db::create_task_with_timing_in_list(
         &conn,
         &text,
         due_date.as_deref(),
         due_time.as_deref(),
+        list_id,
         db::now(),
     )
     .map_err(err)?;
@@ -392,8 +569,49 @@ fn toggle_task(app: tauri::AppHandle, state: State<'_, AppState>, id: i64, done:
 #[tauri::command]
 fn delete_task(app: tauri::AppHandle, state: State<'_, AppState>, id: i64) -> Result<(), String> {
     let conn = state.db.lock().map_err(err)?;
-    db::delete_task(&conn, id).map_err(err)?;
+    db::delete_task(&conn, id, db::now()).map_err(err)?;
     refresh_from_conn(&app, &conn);
+    Ok(())
+}
+
+#[tauri::command]
+fn restore_task(app: tauri::AppHandle, state: State<'_, AppState>, id: i64) -> Result<(), String> {
+    let conn = state.db.lock().map_err(err)?;
+    db::restore_task(&conn, id, db::now()).map_err(err)?;
+    refresh_from_conn(&app, &conn);
+    Ok(())
+}
+
+#[tauri::command]
+fn create_list(app: tauri::AppHandle, state: State<'_, AppState>, name: String, color: String) -> Result<i64, String> {
+    let conn = state.db.lock().map_err(err)?;
+    let id = db::create_list(&conn, &name, &color).map_err(err)?;
+    drop(conn);
+    let _ = app.emit("tasks-changed", ());
+    Ok(id)
+}
+
+#[tauri::command]
+fn update_list(
+    app: tauri::AppHandle,
+    state: State<'_, AppState>,
+    id: i64,
+    name: String,
+    color: String,
+) -> Result<(), String> {
+    let conn = state.db.lock().map_err(err)?;
+    db::update_list(&conn, id, &name, &color).map_err(err)?;
+    drop(conn);
+    let _ = app.emit("tasks-changed", ());
+    Ok(())
+}
+
+#[tauri::command]
+fn delete_list(app: tauri::AppHandle, state: State<'_, AppState>, id: i64) -> Result<(), String> {
+    let conn = state.db.lock().map_err(err)?;
+    db::delete_list(&conn, id).map_err(err)?;
+    drop(conn);
+    let _ = app.emit("tasks-changed", ());
     Ok(())
 }
 
@@ -610,6 +828,17 @@ fn hide_quick(window: tauri::WebviewWindow) -> Result<(), String> {
     Ok(())
 }
 
+fn ping_user(app: &tauri::AppHandle) {
+    if let Some(main) = app.get_webview_window("main") {
+        let _ = main.request_user_attention(Some(UserAttentionType::Informational));
+    }
+    #[cfg(windows)]
+    unsafe {
+        // MB_ICONASTERISK：系统提示音，不阻塞提醒卡片
+        let _ = windows_sys::Win32::System::Diagnostics::Debug::MessageBeep(0x0000_0040);
+    }
+}
+
 fn scan_and_emit(app: &tauri::AppHandle) {
     let Some(state) = app.try_state::<AppState>() else {
         return;
@@ -630,6 +859,8 @@ fn scan_and_emit(app: &tauri::AppHandle) {
         refresh_tray_badge(app, n);
     }
     if !list.is_empty() {
+        // 提示音 + 任务栏注意力；提醒卡片本身仍然贴右下角、不抢焦点
+        ping_user(app);
         // 只发给独立提醒窗；窗口还没建好时才全局广播兜底
         if app.emit_to("reminder", "reminder", &list).is_err() {
             let _ = app.emit("reminder", &list);
@@ -859,8 +1090,10 @@ fn build_quick_window(app: &tauri::AppHandle) -> tauri::Result<tauri::WebviewWin
 fn build_tray(app: &tauri::App) -> tauri::Result<()> {
     let add = MenuItem::with_id(app, "add", "添加任务", true, None::<&str>)?;
     let show = MenuItem::with_id(app, "show", "打开轻待办", true, None::<&str>)?;
+    let settings = MenuItem::with_id(app, "settings", "设置", true, None::<&str>)?;
+    let data = MenuItem::with_id(app, "data", "打开数据目录", true, None::<&str>)?;
     let quit = MenuItem::with_id(app, "quit", "退出", true, None::<&str>)?;
-    let menu = Menu::with_items(app, &[&add, &show, &quit])?;
+    let menu = Menu::with_items(app, &[&add, &show, &settings, &data, &quit])?;
 
     let mut tray = TrayIconBuilder::with_id("main-tray")
         .tooltip("轻待办")
@@ -869,6 +1102,16 @@ fn build_tray(app: &tauri::App) -> tauri::Result<()> {
         .on_menu_event(|app, event| match event.id().as_ref() {
             "add" => show_quick(app),
             "show" => show_main(app),
+            "settings" => {
+                show_main(app);
+                let _ = app.emit("open-settings", ());
+            }
+            "data" => {
+                let state = app.state::<AppState>();
+                if let Some(dir) = Path::new(&state.db_path).parent() {
+                    let _ = open_dir(dir);
+                }
+            }
             "quit" => app.exit(0),
             _ => {}
         })
@@ -901,9 +1144,14 @@ pub fn run() {
             let path = resolve_db_path();
             let conn = db::open(&path.to_string_lossy())
                 .map_err(|e| format!("打不开数据库 {}: {e}", path.display()))?;
+            let db_path = path.to_string_lossy().to_string();
+            // 启动时留一份当天的自动备份；失败不阻塞启动。
+            if let Err(e) = auto_backup(&db_path, &conn) {
+                eprintln!("自动备份失败: {e}");
+            }
             app.manage(AppState {
                 db: Mutex::new(conn),
-                db_path: path.to_string_lossy().to_string(),
+                db_path,
             });
 
             // 独立提醒窗：先建好藏起来，到点再摆到右下角
@@ -961,6 +1209,10 @@ pub fn run() {
             update_task,
             toggle_task,
             delete_task,
+            restore_task,
+            create_list,
+            update_list,
+            delete_list,
             snooze_task,
             reschedule_task,
             save_settings,
@@ -968,6 +1220,9 @@ pub fn run() {
             set_autostart,
             open_data_dir,
             backup_database,
+            list_backups,
+            restore_backup,
+            export_database,
             pending_reminders,
             layout_reminder,
             hide_reminder,

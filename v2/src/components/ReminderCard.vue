@@ -3,6 +3,7 @@ import { computed, onMounted, ref, watch } from 'vue'
 import { NInputNumber, NTimePicker } from 'naive-ui'
 import type { Settings, Task } from '@/api/types'
 import { addDays, diffDays, elapsedText, hm, humanDate, weekdayLabel, ymd } from '@/lib/date'
+import { effectiveAt, effectiveDate, effectiveTime } from '@/lib/taskTime'
 import { repeatLabel } from '@/lib/repeat'
 
 const props = defineProps<{
@@ -47,15 +48,16 @@ watch(
     const t = props.task
     const nowD = new Date(props.nowTs)
     const todayStr = ymd(nowD)
-    const dueTime = t.dueTime ?? props.settings.defaultClock
-    const candidate = t.dueDate ? new Date(`${t.dueDate}T${dueTime}:00`) : null
+    const dueDate = effectiveDate(t)
+    const dueTime = effectiveTime(t) ?? props.settings.defaultClock
+    const candidate = dueDate ? new Date(`${dueDate}T${dueTime}:00`) : null
     // 逾期/未排时间的任务，默认给一个真正在未来的时间，避免点“就这个时间”后仍然逾期。
     if (!candidate || candidate.getTime() <= nowD.getTime() + 60000) {
       const next = new Date(nowD.getTime() + 30 * 60000)
       date.value = ymd(next)
       time.value = hm(next)
     } else {
-      date.value = t.dueDate && t.dueDate >= todayStr ? t.dueDate : todayStr
+      date.value = dueDate && dueDate >= todayStr ? dueDate : todayStr
       time.value = dueTime
     }
   },
@@ -63,21 +65,23 @@ watch(
 )
 
 const late = computed(() => {
-  const t = props.task
-  if (!t.dueDate) return false
-  return new Date(`${t.dueDate}T${t.dueTime || '23:59'}:00`).getTime() < props.nowTs
+  const at = effectiveAt(props.task)
+  return at !== null && at < props.nowTs
 })
 
 const lateText = computed(() => {
   const t = props.task
-  if (!late.value || !t.dueDate) return ''
-  return `逾期 ${elapsedText(`${t.dueDate} ${t.dueTime || '23:59'}:00`, now.value)}`
+  if (!late.value) return ''
+  const date = effectiveDate(t)
+  if (!date) return ''
+  return `逾期 ${elapsedText(`${date} ${effectiveTime(t) || '23:59'}:00`, now.value)}`
 })
 
 const whenText = computed(() => {
-  const t = props.task
-  if (!t.dueDate) return '未排时间'
-  return `${humanDate(t.dueDate, now.value)}${t.dueTime ? ' ' + t.dueTime : ''}`
+  const date = effectiveDate(props.task)
+  if (!date) return '未排时间'
+  const time = effectiveTime(props.task)
+  return `${humanDate(date, now.value)}${time ? ' ' + time : ''}`
 })
 
 const previewText = computed(
@@ -126,14 +130,14 @@ function snoozeLabel(m: number) {
   return m >= 1440 ? `${Math.round(m / 1440)} 天后` : m >= 60 && m % 60 === 0 ? `${m / 60} 小时后` : `${m} 分钟后`
 }
 
-/** 卡片外面常驻的一键延迟，跟随设置里的前两个稍后档位 */
+/** 卡片外面常驻的一键延迟，跟随设置里的前三个稍后档位 */
 const quickSnoozes = computed(() =>
   [...new Set((props.settings.snoozeSet || []).filter((m) => m > 0))]
-    .slice(0, 2)
+    .slice(0, 3)
     .map((m) => ({
       minutes: m,
       label: snoozeLabel(m).replace(/后$/, ''),
-      title: `稍后 ${snoozeLabel(m)}`
+      title: `延后到 ${snoozeAt(m)}`
     }))
 )
 
@@ -169,8 +173,14 @@ const morningMinutes = computed(() =>
 )
 const morningText = computed(() => `明天 ${hm(morningInstant.value)}`)
 
-function doSnooze(m: number) {
+function markBusy() {
   busy.value = true
+  // 父组件 API 失败时没人关卡片，5 秒后复位，避免按钮永久禁用
+  window.setTimeout(() => (busy.value = false), 5000)
+}
+
+function doSnooze(m: number) {
+  markBusy()
   emit('snooze', props.task.id, m)
 }
 
@@ -181,7 +191,7 @@ function openResched() {
 
 function confirmResched() {
   if (reschedPast.value) return
-  busy.value = true
+  markBusy()
   emit('reschedule', props.task.id, date.value, time.value)
 }
 </script>
@@ -326,7 +336,7 @@ function confirmResched() {
         </div>
 
         <div class="acts">
-          <button class="btn done" :class="menuOpen ? 'ghost' : 'primary'" :disabled="busy" @click="$emit('done', task.id)">完成</button>
+          <button class="btn done" :class="menuOpen ? 'ghost' : 'primary'" :disabled="busy" @click="markBusy(); $emit('done', task.id)">完成</button>
           <button class="btn ghost" :class="{ active: menuOpen }" title="更多稍后选项" @click="menuOpen = !menuOpen">
             稍后提醒
             <svg class="chev" :class="{ up: menuOpen }" viewBox="0 0 10 10"><path d="M2.5 4l2.5 2.5L7.5 4" fill="none" stroke="currentColor" stroke-width="1.1" stroke-linecap="round" stroke-linejoin="round" /></svg>

@@ -1,11 +1,14 @@
 <script setup lang="ts">
-import { computed } from 'vue'
+import { computed, ref } from 'vue'
 import { counts, selectFirstVisible, state, type Filter } from '@/stores/app'
 import type { TaskList } from '@/api/types'
+import ListEditorDialog from './ListEditorDialog.vue'
 
 defineEmits<{ (e: 'settings'): void }>()
 
 const f = computed(() => state.filter)
+const editorOpen = ref(false)
+const editingList = ref<TaskList | null>(null)
 
 function pick(kind: Filter['kind'], listId?: number) {
   state.filter = { kind, listId }
@@ -19,13 +22,28 @@ function isOn(kind: Filter['kind'], listId?: number) {
 function listCount(l: TaskList) {
   return counts.value.byList[l.id] ?? 0
 }
+
+function openCreate() {
+  editingList.value = null
+  editorOpen.value = true
+}
+
+function openEdit(l: TaskList) {
+  editingList.value = l
+  editorOpen.value = true
+}
+
+function onSaved(id: number) {
+  state.filter = { kind: 'list', listId: id }
+  selectFirstVisible()
+}
 </script>
 
 <template>
   <aside class="rail">
     <div class="scroll">
       <div class="sect">
-        <button class="nav" :class="{ on: isOn('today') }" @click="pick('today')">
+        <button class="nav" :class="{ on: isOn('today') }" title="今天 + 未排时间" @click="pick('today')">
           <svg class="ico" viewBox="0 0 16 16" aria-hidden="true">
             <circle cx="8" cy="8" r="3.1" fill="none" stroke="currentColor" stroke-width="1.2" />
             <path d="M8 1.4v1.4M8 13.2v1.4M1.4 8h1.4M13.2 8h1.4M3.3 3.3l1 1M11.7 11.7l1 1M12.7 3.3l-1 1M4.3 11.7l-1 1" stroke="currentColor" stroke-width="1.05" stroke-linecap="round" />
@@ -52,18 +70,33 @@ function listCount(l: TaskList) {
       </div>
 
       <div class="sect">
-        <div class="sect-h">清单</div>
-        <button
-          v-for="l in state.lists"
-          :key="l.id"
-          class="nav"
-          :class="{ on: isOn('list', l.id) }"
-          @click="pick('list', l.id)"
-        >
-          <span class="dot" :style="{ background: l.color }" />
-          <span class="label">{{ l.name }}</span>
-          <span class="n num">{{ listCount(l) }}</span>
-        </button>
+        <div class="sect-h">
+          <span>清单</span>
+          <button class="add-list" title="新建清单" @click="openCreate">
+            <svg viewBox="0 0 12 12" aria-hidden="true">
+              <path d="M6 2.2v7.6M2.2 6h7.6" stroke="currentColor" stroke-width="1.25" stroke-linecap="round" />
+            </svg>
+          </button>
+        </div>
+        <div v-for="l in state.lists" :key="l.id" class="list-row">
+          <button
+            class="nav"
+            :class="{ on: isOn('list', l.id) }"
+            :title="`${l.name} · 未完成 ${listCount(l)} · 已完成 ${counts.doneByList[l.id] ?? 0}`"
+            @click="pick('list', l.id)"
+          >
+            <span class="dot" :style="{ background: l.color }" />
+            <span class="label" :title="l.name">{{ l.name }}</span>
+            <span class="n num">{{ listCount(l) }}</span>
+          </button>
+          <button class="more" title="重命名 / 改色 / 删除" @click.stop="openEdit(l)">
+            <svg viewBox="0 0 12 12" aria-hidden="true">
+              <circle cx="2.5" cy="6" r="0.9" fill="currentColor" />
+              <circle cx="6" cy="6" r="0.9" fill="currentColor" />
+              <circle cx="9.5" cy="6" r="0.9" fill="currentColor" />
+            </svg>
+          </button>
+        </div>
       </div>
 
       <div class="foot">
@@ -78,6 +111,12 @@ function listCount(l: TaskList) {
         </button>
       </div>
     </div>
+    <ListEditorDialog
+      v-model:show="editorOpen"
+      :list="editingList"
+      @saved="onSaved"
+      @deleted="pick('all')"
+    />
   </aside>
 </template>
 
@@ -105,10 +144,68 @@ function listCount(l: TaskList) {
   margin-bottom: 18px;
 }
 .sect-h {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
   font-size: 10.5px;
   letter-spacing: 0.14em;
   color: var(--ink-3);
-  padding: 0 10px 6px;
+  padding: 0 6px 6px 10px;
+}
+.add-list {
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--ink-3);
+  display: grid;
+  place-items: center;
+  cursor: default;
+}
+.add-list:hover {
+  background: var(--hover);
+  color: var(--accent);
+}
+.add-list svg {
+  width: 11px;
+  height: 11px;
+}
+.list-row {
+  position: relative;
+}
+.list-row .nav {
+  padding-right: 30px;
+}
+.more {
+  position: absolute;
+  right: 5px;
+  top: 50%;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--ink-3);
+  display: grid;
+  place-items: center;
+  cursor: default;
+  opacity: 0;
+  transform: translateY(-50%);
+}
+.list-row:hover .more,
+.more:focus-visible {
+  opacity: 1;
+}
+.more:hover {
+  background: var(--hover);
+  color: var(--ink-1);
+}
+.more svg {
+  width: 11px;
+  height: 11px;
 }
 .nav {
   width: 100%;

@@ -5,6 +5,7 @@ import AppDialog from '@/components/AppDialog.vue'
 import { api } from '@/api'
 import { saveSettings, state } from '@/stores/app'
 import { ACCENTS, type AccentKey } from '@/theme/theme'
+import type { BackupInfo } from '@/api/types'
 
 const props = defineProps<{ show: boolean }>()
 const emit = defineEmits<{ (e: 'update:show', v: boolean): void }>()
@@ -25,6 +26,9 @@ const autostartError = ref('')
 const saveError = ref('')
 const backupMsg = ref('')
 const backingUp = ref(false)
+const backups = ref<BackupInfo[]>([])
+const dataBusy = ref(false)
+const copied = ref(false)
 
 watch(
   () => props.show,
@@ -50,10 +54,16 @@ watch(
       autostart.value = false
       autostartError.value = `读取开机自启状态失败：${String(e)}`
     }
+    try {
+      backups.value = await api.listBackups()
+    } catch {
+      backups.value = []
+    }
   }
 )
 
 const remindOptions = [
+  { label: '不提醒', value: -1 },
   { label: '准点', value: 0 },
   { label: '提前 5 分钟', value: 5 },
   { label: '提前 15 分钟', value: 15 },
@@ -103,10 +113,51 @@ async function backupDatabase() {
   try {
     const path = await api.backupDatabase()
     backupMsg.value = `已备份到 ${path}`
+    backups.value = await api.listBackups()
   } catch (e) {
     backupMsg.value = `备份失败：${String(e)}`
   } finally {
     backingUp.value = false
+  }
+}
+
+async function copyPath() {
+  try {
+    await navigator.clipboard.writeText(state.dbPath)
+    copied.value = true
+    window.setTimeout(() => (copied.value = false), 1500)
+  } catch {
+    backupMsg.value = '复制失败，请手动选中路径复制'
+  }
+}
+
+async function restoreLatest() {
+  const latest = backups.value[0]
+  if (!latest) {
+    backupMsg.value = '还没有可恢复的备份，先点一次「备份数据库」'
+    return
+  }
+  if (!window.confirm(`恢复 ${latest.name}？当前数据会先留一份，然后应用会重启。`)) return
+  dataBusy.value = true
+  backupMsg.value = ''
+  try {
+    await api.restoreBackup(latest.path)
+  } catch (e) {
+    backupMsg.value = `恢复失败：${String(e)}`
+    dataBusy.value = false
+  }
+}
+
+async function exportDatabase() {
+  dataBusy.value = true
+  backupMsg.value = ''
+  try {
+    const path = await api.exportDatabase()
+    backupMsg.value = `已导出到 ${path}`
+  } catch (e) {
+    backupMsg.value = `导出失败：${String(e)}`
+  } finally {
+    dataBusy.value = false
   }
 }
 
@@ -115,13 +166,12 @@ async function save() {
   autostartError.value = ''
   saveError.value = ''
   try {
-    // 先把注册表改到位，失败就不关窗，避免界面显示已开启但实际没生效
-    try {
-      await api.setAutostart(autostart.value)
-    } catch (e) {
-      autostartError.value = String(e)
-      return
-    }
+    const values = snooze.value
+      .map((v, i) => (v && v > 0 ? Math.round(v) : [10, 30, 60][i]))
+      .filter((v, i, a) => a.indexOf(v) === i)
+      .sort((a, b) => a - b)
+    while (values.length < 3) values.push([10, 30, 60][values.length])
+    // 先写设置：即使开机自启写注册表失败，其它设置也已经保存。
     await saveSettings({
       ...state.settings,
       defaultRemind: defaultRemind.value,
@@ -131,9 +181,16 @@ async function save() {
       morningClock: morningClock.value,
       accent: accent.value,
       startView: startView.value,
-      snoozeSet: snooze.value.map((v, i) => (v && v > 0 ? Math.round(v) : [10, 30, 60][i]))
+      snoozeSet: values.slice(0, 3)
     })
     committed.value = true
+    try {
+      // 注册表失败只回滚这一项，不再把整页设置一起卡住
+      await api.setAutostart(autostart.value)
+    } catch (e) {
+      autostartError.value = `设置已保存，但开机自启没生效：${String(e)}`
+      return
+    }
     emit('update:show', false)
   } catch (e) {
     saveError.value = `保存失败：${String(e)}`
@@ -233,19 +290,34 @@ async function save() {
       <div class="sect-h">数据</div>
       <div class="line">
         <span class="lab">数据库</span>
-        <span class="path">{{ state.dbPath || '—' }}</span>
+        <span class="path" :title="state.dbPath">{{ state.dbPath || '—' }}</span>
+        <button class="btn mini" :disabled="!state.dbPath" @click="copyPath">
+          {{ copied ? '已复制' : '复制' }}
+        </button>
       </div>
       <div class="line">
         <span class="lab"></span>
         <div class="ctl data-actions">
           <button class="btn ghost" @click="openDataDir">打开数据目录</button>
-          <button class="btn ghost" :disabled="backingUp" @click="backupDatabase">
-            {{ backingUp ? '备份中…' : '备份数据库' }}
+          <button class="btn ghost" :disabled="backingUp || dataBusy" @click="backupDatabase">
+            {{ backingUp ? '备份中…' : '立即备份' }}
           </button>
         </div>
       </div>
+      <div class="line">
+        <span class="lab"></span>
+        <div class="ctl data-actions">
+          <button class="btn ghost" :disabled="dataBusy || !backups.length" @click="restoreLatest">
+            恢复最近备份
+          </button>
+          <button class="btn ghost" :disabled="dataBusy" @click="exportDatabase">导出 JSON</button>
+          <span class="backup-count">{{ backups.length }} 份备份</span>
+        </div>
+      </div>
       <p v-if="backupMsg" class="tip backup-msg">{{ backupMsg }}</p>
-      <p class="tip">备份会在数据库旁的 backups 文件夹生成一份带时间戳的快照，不改动正在使用的数据。</p>
+      <p class="tip">
+        启动时每天自动留一份备份，保留最近 7 份；恢复前会把当前库另存一份。手动备份和恢复都在数据库旁的 backups 文件夹里。
+      </p>
     </div>
 
     <p v-if="saveError" class="err save-err">{{ saveError }}</p>
@@ -333,13 +405,19 @@ async function save() {
 }
 .data-actions {
   display: flex;
+  align-items: center;
   gap: 8px;
   justify-content: flex-start;
+}
+.backup-count {
+  font-size: 10.5px;
+  color: var(--ink-3);
 }
 .backup-msg {
   color: var(--ink-2);
   white-space: normal;
-  word-break: break-all;
+  overflow-wrap: anywhere;
+  word-break: normal;
 }
 .swatches {
   display: flex;
@@ -390,6 +468,18 @@ async function save() {
 }
 .btn.ghost:hover {
   background: var(--hover);
+}
+.btn.mini {
+  height: 24px;
+  padding: 0 8px;
+  border-color: var(--hair-2);
+  background: transparent;
+  color: var(--ink-3);
+  font-size: 11px;
+}
+.btn.mini:hover {
+  border-color: var(--accent);
+  color: var(--accent);
 }
 .btn.primary {
   background: var(--accent);

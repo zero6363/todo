@@ -18,6 +18,10 @@ let timer: number | undefined
 const effectiveDate = computed(() => manualDate.value ?? preview.value?.dueDate ?? null)
 const effectiveTime = computed(() => manualTime.value ?? preview.value?.dueTime ?? null)
 const hasManual = computed(() => !!(manualDate.value || manualTime.value))
+const targetListId = computed(() => (state.filter.kind === 'list' ? state.filter.listId ?? null : null))
+const targetListName = computed(
+  () => state.lists.find((l) => l.id === targetListId.value)?.name ?? ''
+)
 
 watch(text, (v) => {
   window.clearTimeout(timer)
@@ -80,7 +84,7 @@ async function submit() {
     const timing = hasManual.value
       ? { dueDate: effectiveDate.value, dueTime: effectiveTime.value }
       : undefined
-    await addTask(clean, timing)
+    await addTask(clean, timing, targetListId.value)
     text.value = ''
     preview.value = null
     resetTiming()
@@ -99,7 +103,9 @@ async function submit() {
       <NInput
         v-model:value="text"
         :bordered="false"
-        placeholder="写点什么，例如 明天 评审"
+        :placeholder="
+          targetListName ? `在「${targetListName}」里添加，回车落库` : '写点什么，例如 明天 评审'
+        "
         class="input"
         :input-props="{ spellcheck: false }"
         @keydown.enter="submit"

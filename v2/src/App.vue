@@ -17,6 +17,7 @@ import {
   currentTitle,
   dismissReminder,
   dismissUndo,
+  dismissUndoDelete,
   enqueueReminders,
   load,
   removeTask,
@@ -28,10 +29,17 @@ import {
   state,
   toggleTask,
   undoComplete,
+  undoDeleteTask,
   visibleTasks
 } from '@/stores/app'
 import { ymd } from '@/lib/date'
+import { effectiveAt } from '@/lib/taskTime'
 import { installWindowSizeMemory } from '@/lib/windowSize'
+
+// Naive 默认的日期面板把「now」叫“此刻”；待办里的语义应该是“今天”。
+// 注意 now 在通用 locale 的 DatePicker 分组里，dateLocale 只负责月/周格式。
+const uiLocale = { ...zhCN, DatePicker: { ...zhCN.DatePicker, now: '今天' } }
+const dateLocale = dateZhCN
 
 const accent = computed<AccentKey>(() => {
   const k = state.settings.accent as AccentKey
@@ -51,13 +59,21 @@ const searching = computed(() => !!state.searchQuery.trim())
 
 const subtitle = computed(() => {
   const list = visibleTasks.value
-  if (searching.value) return `当前视图找到 ${list.length} 条`
+  if (searching.value) {
+    return state.searchAll
+      ? `全部任务找到 ${list.length} 条`
+      : `当前视图找到 ${list.length} 条`
+  }
   if (state.filter.kind === 'done') return `${list.length} 条已完成`
   const late = list.filter((t) => {
-    if (!t.dueDate) return false
-    return new Date(`${t.dueDate}T${t.dueTime || '23:59'}:00`).getTime() < state.nowTs
+    const at = effectiveAt(t)
+    return at !== null && at < state.nowTs
   }).length
-  return late > 0 ? `${list.length} 项未完成 · ${late} 项已逾期` : `${list.length} 项未完成`
+  const base = late > 0 ? `${list.length} 项未完成 · ${late} 项已逾期` : `${list.length} 项未完成`
+  if (state.filter.kind === 'today' && counts.value.undated > 0) {
+    return `${base} · 含未排时间 ${counts.value.undated} 项`
+  }
+  return base
 })
 
 // 搜索时详情跟着结果走，避免左边只剩两条、右边还停在一条看不见的任务上
@@ -78,10 +94,12 @@ const stamp = computed(() => {
 
 let unlisten: (() => void) | null = null
 let unlistenChanged: UnlistenFn | null = null
+let unlistenSettings: UnlistenFn | null = null
 let disposeWindowSize: (() => void) | null = null
 let trayHintTimer: number | undefined
 const quickAdd = ref<{ focus: () => void; closeTiming: () => void } | null>(null)
 const trayHint = ref(false)
+const helpOpen = ref(false)
 
 const TRAY_HINT_KEY = 'lighttodo.trayHintSeen.v1'
 
@@ -105,6 +123,14 @@ function maybeShowTrayHint() {
     /* 隐私模式写不了 localStorage 时就不提示 */
   }
 }
+
+watch(
+  () => state.filter,
+  () => {
+    // 换视图时把「搜索全部」收回，避免下次搜索意外跨清单
+    if (state.searchAll) state.searchAll = false
+  }
+)
 
 watch(
   () => state.settingsOpen,
@@ -144,6 +170,10 @@ function onKey(e: KeyboardEvent) {
     return
   }
   if (e.key === 'Escape') {
+    if (helpOpen.value) {
+      helpOpen.value = false
+      return
+    }
     if (state.settingsOpen) {
       state.settingsOpen = false
       return
@@ -161,6 +191,18 @@ function onKey(e: KeyboardEvent) {
       return
     }
     select(null)
+    return
+  }
+  if (
+    !state.settingsOpen &&
+    !isTyping(e.target) &&
+    !e.ctrlKey &&
+    !e.metaKey &&
+    !e.altKey &&
+    e.key === '?'
+  ) {
+    e.preventDefault()
+    helpOpen.value = true
     return
   }
   if (
@@ -188,6 +230,9 @@ onMounted(async () => {
     // 提醒卡片住在独立的置顶小窗里；主窗口只负责列表，收到变更就刷新
     unlistenChanged = await listen('tasks-changed', () => {
       void load()
+    })
+    unlistenSettings = await listen('open-settings', () => {
+      state.settingsOpen = true
     })
     return
   }
@@ -222,13 +267,17 @@ onBeforeUnmount(() => {
   if (trayHintTimer) window.clearTimeout(trayHintTimer)
   unlisten?.()
   unlistenChanged?.()
+  unlistenSettings?.()
 })
 
-const todayTip = computed(() => `今天 ${counts.value.today} 件 · ${ymd(now.value)}`)
+const todayTip = computed(
+  () =>
+    `今天 ${counts.value.today} 件（含未排时间 ${counts.value.undated} 件） · ${ymd(now.value)}`
+)
 </script>
 
 <template>
-  <NConfigProvider :theme-overrides="theme.overrides" :locale="zhCN" :date-locale="dateZhCN">
+  <NConfigProvider :theme-overrides="theme.overrides" :locale="uiLocale" :date-locale="dateLocale">
     <div class="app">
       <TitleBar />
 
@@ -238,7 +287,7 @@ const todayTip = computed(() => `今天 ${counts.value.today} 件 · ${ymd(now.v
         <section class="content">
           <header class="page">
             <div class="pt">
-              <h1>{{ currentTitle }}</h1>
+              <h1 :title="currentTitle">{{ currentTitle }}</h1>
               <p class="sub">{{ subtitle }}</p>
             </div>
             <div class="tools">
@@ -247,8 +296,8 @@ const todayTip = computed(() => `今天 ${counts.value.today} 件 · ${ymd(now.v
                 class="search"
                 size="small"
                 clearable
-                placeholder="搜索任务"
-                title="搜索标题、备注或清单（Ctrl+F）"
+                :placeholder="searching ? (state.searchAll ? '搜索全部任务…' : '搜索当前视图…') : '搜索任务'"
+                :title="state.searchAll ? '搜索全部清单和状态（Ctrl+F）' : '只在当前视图里搜索；点右侧「全部」可跨清单（Ctrl+F）'"
                 @keydown.enter="selectFirstMatch"
                 @keydown.esc.stop="clearSearch"
               >
@@ -259,6 +308,14 @@ const todayTip = computed(() => `今天 ${counts.value.today} 件 · ${ymd(now.v
                   </svg>
                 </template>
               </NInput>
+              <button
+                class="scope"
+                :class="{ on: state.searchAll }"
+                :title="state.searchAll ? '正在搜索全部任务' : '只搜当前视图，点一下搜全部'"
+                @click="state.searchAll = !state.searchAll; selectFirstMatch()"
+              >
+                {{ state.searchAll ? '全部' : '当前' }}
+              </button>
               <div class="stamp num" :title="todayTip">{{ stamp }}</div>
             </div>
           </header>
@@ -267,7 +324,10 @@ const todayTip = computed(() => `今天 ${counts.value.today} 件 · ${ymd(now.v
             <QuickAdd ref="quickAdd" />
           </div>
 
-          <div v-if="state.error" class="err">{{ state.error }}</div>
+          <div v-if="state.error" class="err">
+            <span class="err-text">{{ state.error }}</span>
+            <button class="err-retry" @click="load()">重试</button>
+          </div>
 
           <div class="listwrap">
             <div v-if="state.loading" class="skel">
@@ -282,14 +342,22 @@ const todayTip = computed(() => `今天 ${counts.value.today} 件 · ${ymd(now.v
             <TaskList
               v-else
               :tasks="visibleTasks"
-              :kind="state.filter.kind"
+              :kind="searching && state.searchAll ? 'all' : state.filter.kind"
               :now-ts="state.nowTs"
               :selected-id="state.selectedId"
               @select="select($event)"
               @toggle="(id, done) => toggleTask(id, done)"
             >
               <template #empty>
-                <EmptyState :kind="state.filter.kind" :query="state.searchQuery" />
+                <EmptyState
+                  :kind="state.filter.kind"
+                  :query="state.searchQuery"
+                  :done-count="
+                    state.filter.kind === 'list' && state.filter.listId
+                      ? counts.doneByList[state.filter.listId] ?? 0
+                      : 0
+                  "
+                />
               </template>
             </TaskList>
           </div>
@@ -329,6 +397,29 @@ const todayTip = computed(() => `今天 ${counts.value.today} 件 · ${ymd(now.v
         <span class="undo-text">已完成「{{ state.undo.title }}」</span>
         <button class="undo-btn" @click="undoComplete">撤销</button>
         <button class="undo-x" title="关闭提示" @click="dismissUndo">×</button>
+      </div>
+
+      <div v-if="state.undoDelete" class="undo-toast delete" role="status">
+        <span class="undo-text">已删除「{{ state.undoDelete.title }}」</span>
+        <button class="undo-btn" @click="undoDeleteTask">撤销</button>
+        <button class="undo-x" title="关闭提示" @click="dismissUndoDelete">×</button>
+      </div>
+
+      <div v-if="helpOpen" class="help-mask" @click.self="helpOpen = false">
+        <div class="help-card" role="dialog" aria-label="快捷键">
+          <div class="help-hd">
+            <b>快捷键</b>
+            <button class="undo-x" title="关闭（Esc）" @click="helpOpen = false">×</button>
+          </div>
+          <dl>
+            <dt><kbd>N</kbd></dt><dd>聚焦快速添加</dd>
+            <dt><kbd>Ctrl</kbd> + <kbd>F</kbd></dt><dd>搜索</dd>
+            <dt><kbd>Ctrl</kbd> + <kbd>S</kbd></dt><dd>保存当前任务</dd>
+            <dt><kbd>Esc</kbd></dt><dd>按层级关闭面板 / 详情 / 搜索</dd>
+            <dt><kbd>?</kbd></dt><dd>打开这份帮助</dd>
+          </dl>
+          <p class="help-tip">搜索框右侧「当前 / 全部」可以切换搜索范围。</p>
+        </div>
       </div>
     </div>
   </NConfigProvider>
@@ -397,6 +488,26 @@ h1 {
   width: 190px;
   --n-height: 30px !important;
 }
+.scope {
+  flex: 0 0 auto;
+  height: 24px;
+  padding: 0 8px;
+  border: 1px solid var(--hair-2);
+  border-radius: 5px;
+  background: var(--bg);
+  color: var(--ink-3);
+  font-size: 11px;
+  cursor: default;
+}
+.scope:hover {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+.scope.on {
+  background: var(--accent-soft);
+  border-color: transparent;
+  color: var(--accent);
+}
 .search-ico {
   width: 14px;
   height: 14px;
@@ -418,6 +529,31 @@ h1 {
   color: var(--down);
   background: rgba(192, 69, 60, 0.07);
   border-radius: 6px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.err-text {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.err-retry {
+  flex: 0 0 auto;
+  height: 22px;
+  padding: 0 8px;
+  border: 1px solid rgba(192, 69, 60, 0.3);
+  border-radius: 4px;
+  background: transparent;
+  color: var(--down);
+  font-size: 11px;
+  cursor: default;
+}
+.err-retry:hover {
+  background: var(--down);
+  color: #fff;
 }
 .listwrap {
   flex: 1;
@@ -432,7 +568,7 @@ h1 {
   padding-top: 18px;
 }
 .skel-row {
-  height: 58px;
+  height: 52px;
   display: grid;
   grid-template-columns: 92px minmax(0, 1fr);
   align-items: center;
@@ -479,6 +615,9 @@ h1 {
   box-shadow: var(--shadow-float);
   color: var(--ink-1);
   font-size: 12px;
+}
+.undo-toast.delete {
+  bottom: 64px;
 }
 .undo-text {
   min-width: 0;
@@ -562,6 +701,63 @@ h1 {
 .tray-ok:hover {
   background: var(--accent);
   color: var(--accent-ink);
+}
+
+.help-mask {
+  position: fixed;
+  inset: 0;
+  z-index: 80;
+  display: grid;
+  place-items: center;
+  background: rgba(20, 26, 34, 0.18);
+}
+.help-card {
+  width: min(420px, calc(100vw - 40px));
+  padding: 16px 18px 14px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--bg);
+  box-shadow: var(--shadow-float);
+  color: var(--ink-1);
+}
+.help-hd {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 10px;
+  font-size: 13px;
+}
+.help-card dl {
+  display: grid;
+  grid-template-columns: 118px 1fr;
+  gap: 8px 12px;
+  margin: 0;
+  font-size: 12px;
+}
+.help-card dt {
+  color: var(--ink-2);
+  text-align: right;
+}
+.help-card dd {
+  margin: 0;
+  color: var(--ink-3);
+}
+.help-card kbd {
+  padding: 1px 5px;
+  border: 1px solid var(--hair-2);
+  border-bottom-width: 2px;
+  border-radius: 4px;
+  background: var(--panel-2);
+  color: var(--ink-1);
+  font-family: var(--font-num);
+  font-size: 10.5px;
+}
+.help-tip {
+  margin: 14px 0 0;
+  padding-top: 10px;
+  border-top: 1px solid var(--hair);
+  color: var(--ink-3);
+  font-size: 11.5px;
 }
 
 @media (max-width: 1120px) {

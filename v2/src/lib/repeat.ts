@@ -35,22 +35,53 @@ export function repeatLabel(rule: string | null | undefined): string {
   return done ? `${text} · 完成算` : text
 }
 
-/** 编辑面板的循环选项；会把当前规则（比如解析出来的「每 45 分钟」）补进列表 */
+/** 编辑面板的循环选项；按天/周/月/小时分组，并把当前规则补进列表 */
 export function repeatOptions(current?: string) {
-  const opts = [
+  const options: any[] = [
     { label: '不重复', value: '' },
     { label: '每天', value: 'daily' },
-    { label: '工作日（周一至周五）', value: 'weekdays' }
+    { label: '工作日（周一至周五）', value: 'weekdays' },
+    ...[2, 3, 4, 5, 6, 7, 10, 14, 30].map((n) => ({
+      label: `每 ${n} 天`,
+      value: `interval:${n}:day`
+    }))
   ]
-  WEEK.forEach((w, i) => opts.push({ label: `每${w}`, value: `weekly:${i}` }))
-  opts.push({ label: '每 15 分钟', value: 'interval:15:min' })
-  opts.push({ label: '每 30 分钟', value: 'interval:30:min' })
-  opts.push({ label: '每 1 小时', value: 'interval:1:hour' })
-  opts.push({ label: '每 2 小时', value: 'interval:2:hour' })
-  opts.push({ label: '每两周', value: 'interval:2:week' })
-  opts.push({ label: '每月（同日）', value: 'monthly' })
-  if (current && !opts.some((o) => o.value === current)) {
-    opts.push({ label: repeatLabel(current), value: current })
+  const groups: any[] = [
+    { type: 'group', label: '常用', children: options },
+    {
+      type: 'group',
+      label: '按周',
+      children: [
+        ...WEEK.map((w, i) => ({ label: `每${w}`, value: `weekly:${i}` })),
+        { label: '每两周', value: 'interval:2:week' }
+      ]
+    },
+    {
+      type: 'group',
+      label: '按月',
+      children: [
+        { label: '每月（同日）', value: 'monthly' },
+        { label: '每月 1 日', value: 'monthly:1' },
+        { label: '每月 15 日', value: 'monthly:15' }
+      ]
+    },
+    {
+      type: 'group',
+      label: '按小时 / 分钟',
+      children: [
+        { label: '每 15 分钟', value: 'interval:15:min' },
+        { label: '每 30 分钟', value: 'interval:30:min' },
+        { label: '每 1 小时', value: 'interval:1:hour' },
+        { label: '每 2 小时', value: 'interval:2:hour' }
+      ]
+    }
+  ]
+  if (current && !groups.some((g) => g.children?.some((o: any) => o.value === current))) {
+    groups.unshift({
+      type: 'group',
+      label: '当前',
+      children: [{ label: repeatLabel(current), value: current }]
+    })
   }
-  return opts
+  return groups
 }

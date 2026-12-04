@@ -8,6 +8,7 @@ import type { Task } from '@/api/types'
 import type { FilterKind } from '@/stores/app'
 import { state, visibleTasks } from '@/stores/app'
 import { humanDate, weekdayLabel, ymd } from '@/lib/date'
+import { effectiveDate, effectiveTime, effectiveAt } from '@/lib/taskTime'
 
 const props = defineProps<{ kind: FilterKind; nowTs: number }>()
 const emit = defineEmits<{
@@ -17,19 +18,31 @@ const emit = defineEmits<{
 
 const now = computed(() => new Date(props.nowTs))
 const today = computed(() => ymd(now.value))
-const open = computed(() => state.tasks.filter((t) => !t.completed))
+// 概览只统计当前视图；空清单不应该再显示“全部清单还有 9 件”
+const scoped = computed(() => visibleTasks.value)
+const open = computed(() => scoped.value.filter((t) => !t.completed))
+const doneCount = computed(() => scoped.value.filter((t) => t.completed).length)
 const todayOpen = computed(
-  () => open.value.filter((t) => !t.dueDate || t.dueDate <= today.value).length
+  () => open.value.filter((t) => {
+    const date = effectiveDate(t)
+    return !date || date <= today.value
+  }).length
 )
 const overdue = computed(
   () =>
     open.value.filter((t) => {
-      if (!t.dueDate) return false
-      return new Date(`${t.dueDate}T${t.dueTime || '23:59'}:00`).getTime() < props.nowTs
+      const at = effectiveAt(t)
+      return at !== null && at < props.nowTs
     }).length
 )
 const doneToday = computed(
-  () => state.tasks.filter((t) => t.completed && (t.completedAt ?? '').startsWith(today.value)).length
+  () => scoped.value.filter((t) => t.completed && (t.completedAt ?? '').startsWith(today.value)).length
+)
+const doneLists = computed(
+  () => new Set(scoped.value.filter((t) => t.completed && t.listId).map((t) => t.listId)).size
+)
+const listName = computed(
+  () => state.lists.find((l) => l.id === state.filter.listId)?.name ?? '这个清单'
 )
 
 const stamp = computed(() => {
@@ -44,34 +57,42 @@ const first = computed(() => visibleTasks.value[0] ?? null)
 const searching = computed(() => !!state.searchQuery.trim())
 
 const next = computed(() => {
-  const key = (t: Task) => `${t.dueDate ?? '9999-99-99'} ${t.dueTime ?? '99:99'}`
+  const key = (t: Task) => `${effectiveDate(t) ?? '9999-99-99'} ${effectiveTime(t) ?? '99:99'}`
   return [...visibleTasks.value].sort((a, b) => key(a).localeCompare(key(b))).slice(0, 4)
 })
 
 function when(t: Task) {
-  if (!t.dueDate) return '未排'
-  const head = humanDate(t.dueDate, now.value)
-  return t.dueTime ? `${head} ${t.dueTime}` : head
+  const date = effectiveDate(t)
+  if (!date) return '未排'
+  const head = humanDate(date, now.value)
+  return effectiveTime(t) ? `${head} ${effectiveTime(t)}` : head
 }
 
 const lead = computed(() => {
   if (searching.value) {
-    return visibleTasks.value.length ? `当前视图找到 ${visibleTasks.value.length} 条` : '当前视图没有匹配的任务'
+    const where = state.searchAll ? '全部任务' : '当前视图'
+    return visibleTasks.value.length ? `${where}找到 ${visibleTasks.value.length} 条` : `${where}没有匹配的任务`
   }
-  if (props.kind === 'done') {
-    return doneToday.value > 0 ? `今天完成了 ${doneToday.value} 件` : '还没有完成的任务'
+  if (props.kind === 'done') return `已完成 ${doneCount.value} 条`
+  if (props.kind === 'list') {
+    if (open.value.length === 0) return `${listName.value}还没有未完成任务`
+    if (todayOpen.value > 0) return `${listName.value}今天还有 ${todayOpen.value} 件`
+    return `${listName.value}还有 ${open.value.length} 件未完成`
+  }
+  if (props.kind === 'today') {
+    return todayOpen.value > 0 ? `今天还有 ${todayOpen.value} 件` : '今天清空了'
   }
   if (todayOpen.value > 0) return `今天还有 ${todayOpen.value} 件`
-  if (open.value.length > 0) return '今天清空了'
+  if (open.value.length > 0) return `还有 ${open.value.length} 件未完成`
   return '今天还没有安排'
 })
 
 const sub = computed(() => {
-  if (searching.value) return '下方数字是全局今天统计；清空搜索可回到完整概览。'
-  if (props.kind === 'done') return '完成任务后会归档到这里，点左侧记录可以取消完成。'
-  if (todayOpen.value > 0) return '先做最近到点的那条，详情在右侧直接改。'
-  if (open.value.length > 0) return `全部清单里还有 ${open.value.length} 件没完成。`
-  return '写一句就加一条，日期和时间也可以手动选。'
+  if (searching.value) return '下方数字按当前搜索结果统计；清空搜索可回到完整概览。'
+  if (props.kind === 'done') return '按完成时间倒序；点开一条可以取消完成或改备注。'
+  if (props.kind === 'list') return '数字只统计这个清单；没有排时间的任务也会算进「今天」。'
+  if (props.kind === 'today') return '「今天」包含没有排时间的任务，未排时间在列表末尾。'
+  return '数字统计全部清单；没有排时间的任务也会算进「今天」。'
 })
 </script>
 
@@ -86,10 +107,25 @@ const sub = computed(() => {
     <p class="lead">{{ lead }}</p>
     <p class="sub">{{ sub }}</p>
 
-    <div class="metrics">
+    <div v-if="kind === 'done'" class="metrics">
+      <div class="metric">
+        <b class="num">{{ doneCount }}</b>
+        <span>已完成</span>
+      </div>
+      <div class="metric">
+        <b class="num">{{ doneToday }}</b>
+        <span>今天完成</span>
+      </div>
+      <div class="metric">
+        <b class="num">{{ doneLists }}</b>
+        <span>涉及清单</span>
+      </div>
+    </div>
+
+    <div v-else class="metrics">
       <div class="metric">
         <b class="num">{{ todayOpen }}</b>
-        <span>今天</span>
+        <span title="包含没有排时间的任务">今天 / 未排</span>
       </div>
       <div class="metric">
         <b class="num" :class="{ hot: overdue > 0 }">{{ overdue }}</b>

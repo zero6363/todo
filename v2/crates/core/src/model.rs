@@ -25,6 +25,13 @@ pub struct Task {
     pub defer_count: i64,
     pub orig_due_date: Option<String>,
     pub repeat_rule: Option<String>,
+    /// 这条循环任务累计完成次数（跨每次生成的新任务保留）
+    pub repeat_done_count: i64,
+    /// 最近一次完成时间
+    pub repeat_last_done_at: Option<String>,
+    /// 点了“稍后提醒”后的下一次提醒时间。
+    /// 只覆盖列表显示和逾期判断，不改原定截止日期，也不影响循环任务的下一轮计算。
+    pub snooze_until: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

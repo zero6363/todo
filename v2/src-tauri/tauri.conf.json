@@ -1,7 +1,7 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
   "productName": "LightTodo",
-  "version": "2.2.0",
+  "version": "2.3.1",
   "identifier": "cn.qingdaiban.app",
   "build": {
     "beforeDevCommand": "npm run dev",

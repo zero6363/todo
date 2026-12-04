@@ -3,6 +3,7 @@ import { computed } from 'vue'
 import type { Task } from '@/api/types'
 import TaskRow from './TaskRow.vue'
 import { hm, weekdayLabel, ymd } from '@/lib/date'
+import { effectiveDate, effectiveTime } from '@/lib/taskTime'
 import type { FilterKind } from '@/stores/app'
 
 const props = defineProps<{
@@ -50,27 +51,29 @@ function build(): Group[] {
   const buckets: Record<string, Task[]> = { allday: [], am: [], pm: [], eve: [], today: [], tomorrow: [], later: [], none: [] }
 
   for (const t of tasks) {
-    if (!t.dueDate) {
+    const date = effectiveDate(t)
+    if (!date) {
       buckets.none.push(t)
       continue
     }
-    const dueAt = new Date(`${t.dueDate}T${t.dueTime || '23:59'}:00`).getTime()
+    const time = effectiveTime(t)
+    const dueAt = new Date(`${date}T${time || '23:59'}:00`).getTime()
     if (props.kind === 'today') {
       if (dueAt < props.nowTs) {
         overdue.push(t)
         continue
       }
-      if (!t.dueTime) {
+      if (!time) {
         buckets.allday.push(t)
         continue
       }
-      const h = Number(t.dueTime.slice(0, 2))
+      const h = Number(time.slice(0, 2))
       buckets[h < 12 ? 'am' : h < 18 ? 'pm' : 'eve'].push(t)
       continue
     }
     if (dueAt < props.nowTs) overdue.push(t)
-    else if (t.dueDate === today) buckets.today.push(t)
-    else if (t.dueDate === ymd(new Date(props.nowTs + 86400000))) buckets.tomorrow.push(t)
+    else if (date === today) buckets.today.push(t)
+    else if (date === ymd(new Date(props.nowTs + 86400000))) buckets.tomorrow.push(t)
     else buckets.later.push(t)
   }
 
@@ -95,20 +98,24 @@ function build(): Group[] {
       const items: Item[] = list.map((t) => ({ kind: 'task', task: t }))
       if (isNow) {
         const idx = items.findIndex((it) => {
-          if (it.kind !== 'task' || !it.task.dueTime) return false
-          return it.task.dueTime > nowHM
+          if (it.kind !== 'task') return false
+          const taskTime = effectiveTime(it.task)
+          return !!taskTime && taskTime > nowHM
         })
         items.splice(idx < 0 ? items.length : idx, 0, { kind: 'now' })
+        // 当前时段即使没有任务，也把“现在”这条时间线露出来，避免用户以为没提示
+        groups.push({ key, label, items, count: list.length })
+      } else if (items.length) {
+        groups.push({ key, label, items, count: list.length })
       }
-      if (items.length) groups.push({ key, label, items, count: list.length })
     }
     push('none', '未排时间', buckets.none)
   } else {
     push('today', '今天', buckets.today, monthDay(today))
     push('tomorrow', '明天', buckets.tomorrow, monthDay(ymd(new Date(props.nowTs + 86400000))))
-    const laterDates = [...new Set(buckets.later.map((t) => t.dueDate).filter((d): d is string => !!d))].sort()
+    const laterDates = [...new Set(buckets.later.map((t) => effectiveDate(t)).filter((d): d is string => !!d))].sort()
     for (const d of laterDates) {
-      push(`later-${d}`, '之后', buckets.later.filter((t) => t.dueDate === d), dateWithWeekday(d))
+      push(`later-${d}`, '之后', buckets.later.filter((t) => effectiveDate(t) === d), dateWithWeekday(d))
     }
     push('none', '未排时间', buckets.none)
   }

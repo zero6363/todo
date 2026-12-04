@@ -47,11 +47,15 @@ function mk(p: Partial<Task>): Task {
     deferCount: 0,
     origDueDate: null,
     repeatRule: null,
+    repeatDoneCount: 0,
+    repeatLastDoneAt: null,
+    snoozeUntil: null,
     ...p
   }
 }
 
 function withRemind(t: Task): Task {
+  if (!t.completed && t.snoozeUntil) return { ...t, remindAt: t.snoozeUntil }
   if (!t.dueDate || t.remindOffset === null) return { ...t, remindAt: null }
   const time = t.dueTime || settings.defaultClock
   const due = new Date(`${t.dueDate}T${time}:00`)
@@ -79,6 +83,7 @@ function settleClock(p: Parsed): Parsed {
 }
 
 function defaultOffset(p: Parsed): number | null {
+  if (settings.defaultRemind < 0) return null
   if (!p.dueTime) return null
   if (p.repeatRule?.match(/^interval:\d+:(min|hour)$/)) return 0
   if (!p.defaulted) return settings.defaultRemind
@@ -101,12 +106,14 @@ const tasks: Task[] = [
 
 function ensureBootstrap(): Bootstrap {
   return {
-    tasks: tasks.map((t) => ({ ...t })),
+    tasks: tasks.filter((t) => !deleted.has(t.id)).map((t) => ({ ...t })),
     lists: lists.map((l) => ({ ...l })),
     settings: { ...settings, snoozeSet: [...settings.snoozeSet] },
     dbPath: '（浏览器预览 · 未连接 SQLite）'
   }
 }
+
+const deleted = new Set<number>()
 
 /* ── 迷你解析（仅预览） ───────────────────────────────── */
 const CN: Record<string, number> = { 零: 0, 一: 1, 两: 2, 二: 2, 三: 3, 四: 4, 五: 5, 六: 6, 七: 7, 八: 8, 九: 9 }
@@ -226,13 +233,13 @@ export const mockApi = {
     await wait(10)
     return mockParse(text, false)
   },
-  async addTask(text: string, timing?: TaskTiming): Promise<number> {
+  async addTask(text: string, timing?: TaskTiming, listId?: number | null): Promise<number> {
     await wait()
     const p = mockParse(text)
     if (timing?.dueDate) p.dueDate = timing.dueDate
     if (timing?.dueTime) p.dueTime = timing.dueTime
     if (timing?.dueDate || timing?.dueTime) p.defaulted = false
-    const list = lists[0]
+    const list = lists.find((x) => x.id === listId) ?? lists[0]
     const t = withRemind(
       mk({
         title: p.title,
@@ -252,6 +259,8 @@ export const mockApi = {
     await wait()
     const t = tasks.find((x) => x.id === patch.id)
     if (!t) return
+    const timingChanged =
+      patch.dueDate !== undefined || patch.dueTime !== undefined || patch.remindOffset !== undefined
     if (patch.title !== undefined) t.title = patch.title
     if (patch.notes !== undefined) t.notes = patch.notes
     if (patch.dueDate !== undefined) t.dueDate = patch.dueDate
@@ -259,6 +268,7 @@ export const mockApi = {
     if (patch.priority !== undefined) t.priority = patch.priority
     if (patch.repeatRule !== undefined) t.repeatRule = patch.repeatRule
     if (patch.remindOffset !== undefined) t.remindOffset = patch.remindOffset
+    if (timingChanged) t.snoozeUntil = null
     if (patch.listId !== undefined) {
       const l = lists.find((x) => x.id === patch.listId)
       t.listId = l?.id ?? null
@@ -270,21 +280,62 @@ export const mockApi = {
     await wait()
     const t = tasks.find((x) => x.id === id)
     if (!t) return
+    const wasCompleted = t.completed
     t.completed = done
     t.completedAt = done ? `${today()} ${hm(new Date())}:00` : null
+    if (done && !wasCompleted && t.repeatRule) {
+      t.repeatDoneCount += 1
+      t.repeatLastDoneAt = t.completedAt
+    }
     if (!done) Object.assign(t, withRemind(t))
   },
   async deleteTask(id: number): Promise<void> {
     await wait()
-    const i = tasks.findIndex((x) => x.id === id)
-    if (i >= 0) tasks.splice(i, 1)
+    deleted.add(id)
+  },
+  async restoreTask(id: number): Promise<void> {
+    await wait()
+    deleted.delete(id)
+  },
+  async createList(name: string, color: string): Promise<number> {
+    await wait()
+    const id = Math.max(0, ...lists.map((l) => l.id)) + 1
+    lists.push({ id, name, color, sortOrder: lists.length })
+    return id
+  },
+  async updateList(id: number, name: string, color: string): Promise<void> {
+    await wait()
+    const l = lists.find((x) => x.id === id)
+    if (l) {
+      l.name = name
+      l.color = color
+      tasks.forEach((t) => {
+        if (t.listId === id) t.listName = name
+      })
+    }
+  },
+  async deleteList(id: number): Promise<void> {
+    await wait()
+    if (lists.length <= 1) return
+    const fallback = lists.find((x) => x.id !== id)
+    if (!fallback) return
+    tasks.forEach((t) => {
+      if (t.listId === id) {
+        t.listId = fallback.id
+        t.listName = fallback.name
+      }
+    })
+    const i = lists.findIndex((x) => x.id === id)
+    if (i >= 0) lists.splice(i, 1)
   },
   async snoozeTask(id: number, minutes: number): Promise<void> {
     await wait()
     const t = tasks.find((x) => x.id === id)
-    if (!t) return
+    if (!t || t.completed) return
     const at = new Date(Date.now() + minutes * 60000)
-    t.remindAt = `${ymd(at)} ${hm(at)}:00`
+    const stamp = `${ymd(at)} ${hm(at)}:00`
+    t.remindAt = stamp
+    t.snoozeUntil = stamp
     t.reminded = false
     t.nagAt = null
   },
@@ -295,6 +346,7 @@ export const mockApi = {
     if (!t.deferCount) t.origDueDate = t.dueDate
     t.dueDate = date
     t.dueTime = time
+    t.snoozeUntil = null
     t.deferCount += 1
     t.remindOffset = t.remindOffset ?? 0
     Object.assign(t, withRemind(t))
@@ -317,6 +369,17 @@ export const mockApi = {
   async backupDatabase(): Promise<string> {
     await wait(30)
     return '（浏览器预览 · 未连接 SQLite，无法备份）'
+  },
+  async listBackups(): Promise<import('./types').BackupInfo[]> {
+    await wait(10)
+    return []
+  },
+  async restoreBackup(_path: string): Promise<void> {
+    await wait(10)
+  },
+  async exportDatabase(): Promise<string> {
+    await wait(10)
+    return '（浏览器预览 · 未连接 SQLite，无法导出）'
   },
   async pendingReminders(): Promise<Task[]> {
     await wait()
