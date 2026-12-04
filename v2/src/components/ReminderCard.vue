@@ -30,12 +30,6 @@ const customDays = ref<number | null>(0)
 const customHours = ref<number | null>(1)
 const customMins = ref<number | null>(0)
 
-/** 卡片外面常驻的两个一键延迟，不展开「稍后」也能直接点 */
-const quickSnoozes = [
-  { minutes: 30, label: '30 分钟', title: '延后 30 分钟' },
-  { minutes: 60, label: '1 小时', title: '延后 1 小时' }
-]
-
 onMounted(() => {
   // 浏览器预览用的直达状态，正式运行时 hash 为空
   if (location.hash.includes('snooze')) menuOpen.value = true
@@ -51,10 +45,19 @@ watch(
     menuOpen.value = false
     reschedOpen.value = false
     const t = props.task
-    const todayStr = ymd(new Date())
-    // 已经过期的任务，默认给「今天」，别再把昨天填回去
-    date.value = t.dueDate && t.dueDate >= todayStr ? t.dueDate : todayStr
-    time.value = t.dueTime ?? props.settings.defaultClock
+    const nowD = new Date(props.nowTs)
+    const todayStr = ymd(nowD)
+    const dueTime = t.dueTime ?? props.settings.defaultClock
+    const candidate = t.dueDate ? new Date(`${t.dueDate}T${dueTime}:00`) : null
+    // 逾期/未排时间的任务，默认给一个真正在未来的时间，避免点“就这个时间”后仍然逾期。
+    if (!candidate || candidate.getTime() <= nowD.getTime() + 60000) {
+      const next = new Date(nowD.getTime() + 30 * 60000)
+      date.value = ymd(next)
+      time.value = hm(next)
+    } else {
+      date.value = t.dueDate && t.dueDate >= todayStr ? t.dueDate : todayStr
+      time.value = dueTime
+    }
   },
   { immediate: true }
 )
@@ -80,6 +83,11 @@ const whenText = computed(() => {
 const previewText = computed(
   () => `${humanDate(date.value, now.value)}${time.value ? ' ' + time.value : ''}`
 )
+
+const reschedPast = computed(() => {
+  if (!date.value || !time.value) return false
+  return new Date(`${date.value}T${time.value}:00`).getTime() <= props.nowTs
+})
 
 /** 提醒窗里不弹日历（小窗会被裁），直接给未来 8 天的一排 */
 const dayChips = computed(() => {
@@ -117,6 +125,17 @@ function pickQuick(q: { date: string; time: string }) {
 function snoozeLabel(m: number) {
   return m >= 1440 ? `${Math.round(m / 1440)} 天后` : m >= 60 && m % 60 === 0 ? `${m / 60} 小时后` : `${m} 分钟后`
 }
+
+/** 卡片外面常驻的一键延迟，跟随设置里的前两个稍后档位 */
+const quickSnoozes = computed(() =>
+  [...new Set((props.settings.snoozeSet || []).filter((m) => m > 0))]
+    .slice(0, 2)
+    .map((m) => ({
+      minutes: m,
+      label: snoozeLabel(m).replace(/后$/, ''),
+      title: `稍后 ${snoozeLabel(m)}`
+    }))
+)
 
 /** 把一个时刻写成人话：今天 14:09 / 明天 08:00 / 12月6日 周日 16:20 */
 function fmtInstant(d: Date) {
@@ -161,6 +180,7 @@ function openResched() {
 }
 
 function confirmResched() {
+  if (reschedPast.value) return
   busy.value = true
   emit('reschedule', props.task.id, date.value, time.value)
 }
@@ -232,11 +252,6 @@ function confirmResched() {
             就这个时间
           </button>
         </div>
-
-        <button class="snooze-item more" @click="openResched">
-          <span>换个时间…</span>
-          <span class="at">改日期和钟点</span>
-        </button>
       </div>
 
       <div v-if="reschedOpen" class="resched">
@@ -277,9 +292,12 @@ function confirmResched() {
         <div class="clocks">
           <button v-for="c in ['09:00', '14:00', '18:00', '20:00']" :key="c" class="qchip num" :class="{ on: time === c }" @click="time = c">{{ c }}</button>
         </div>
-        <div class="resched-hint">将改到 <b>{{ previewText }}</b>，到点重新提醒</div>
+        <div class="resched-hint" :class="{ bad: reschedPast }">
+          <template v-if="reschedPast">时间已过，请选择之后的时间</template>
+          <template v-else>将改到 <b>{{ previewText }}</b>，到点重新提醒</template>
+        </div>
         <div class="resched-act">
-          <button class="btn primary" :disabled="busy" @click="confirmResched">就这个时间</button>
+          <button class="btn primary" :disabled="busy || reschedPast" @click="confirmResched">就这个时间</button>
           <button class="btn text" @click="reschedOpen = false">返回</button>
         </div>
       </div>
@@ -291,7 +309,7 @@ function confirmResched() {
               <circle cx="8" cy="8" r="5.6" fill="none" stroke="currentColor" stroke-width="1.2" />
               <path d="M8 4.8V8l2.2 1.4" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round" />
             </svg>
-            延后
+            快捷延后
           </span>
           <div class="qb-seg">
             <button
@@ -309,11 +327,11 @@ function confirmResched() {
 
         <div class="acts">
           <button class="btn done" :class="menuOpen ? 'ghost' : 'primary'" :disabled="busy" @click="$emit('done', task.id)">完成</button>
-          <button class="btn ghost" :class="{ active: menuOpen }" title="更多稍后档位" @click="menuOpen = !menuOpen">
-            稍后
+          <button class="btn ghost" :class="{ active: menuOpen }" title="更多稍后选项" @click="menuOpen = !menuOpen">
+            稍后提醒
             <svg class="chev" :class="{ up: menuOpen }" viewBox="0 0 10 10"><path d="M2.5 4l2.5 2.5L7.5 4" fill="none" stroke="currentColor" stroke-width="1.1" stroke-linecap="round" stroke-linejoin="round" /></svg>
           </button>
-          <button class="btn text" title="改日期和钟点" @click="openResched">改时间</button>
+          <button class="btn text" title="修改任务的日期和钟点" @click="openResched">改任务时间</button>
         </div>
       </div>
 
@@ -714,6 +732,9 @@ function confirmResched() {
 .resched-hint b {
   font-weight: 600;
   color: var(--ink-1);
+}
+.resched-hint.bad {
+  color: var(--down);
 }
 .queue {
   border-top: 1px solid var(--hair);

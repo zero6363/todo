@@ -23,7 +23,7 @@ function close() {
         <path d="M5 8.4l2 2 4-4.4" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" />
       </svg>
       <span class="name">轻待办</span>
-      <span class="ver">v2</span>
+      <span class="ver">v2.2</span>
     </div>
     <div class="drag" data-tauri-drag-region />
     <div class="win-actions">

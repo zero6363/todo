@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 import type { Task } from '@/api/types'
-import { humanDate, ymd } from '@/lib/date'
+import { humanDate, weekdayLabel, ymd } from '@/lib/date'
 import { repeatLabel } from '@/lib/repeat'
 
 const props = defineProps<{
@@ -9,6 +9,7 @@ const props = defineProps<{
   selected: boolean
   nowTs: number
   showDate?: boolean
+  showList?: boolean
 }>()
 
 defineEmits<{
@@ -24,10 +25,22 @@ const overdue = computed(() => {
   return new Date(`${props.task.dueDate}T${time}:00`).getTime() < props.nowTs
 })
 
+function monthDay(s: string) {
+  const d = new Date(`${s}T00:00:00`)
+  return `${d.getMonth() + 1}月${d.getDate()}日`
+}
+
 const dateText = computed(() => {
   const t = props.task
   if (!t.dueDate) return ''
-  if (props.showDate || t.dueDate !== ymd(now.value)) return humanDate(t.dueDate, now.value)
+  if (props.showDate || t.dueDate !== ymd(now.value)) {
+    const base = humanDate(t.dueDate, now.value)
+    // 已完成列表里把“昨天”补成“昨天 · 12月3日”，回看时不用再心算日期。
+    if (props.task.completed && ['今天', '昨天', '明天', '后天'].includes(base)) {
+      return `${base} · ${monthDay(t.dueDate)} ${weekdayLabel(t.dueDate)}`
+    }
+    return base
+  }
   return ''
 })
 
@@ -70,7 +83,7 @@ const priText = computed(() => (props.task.priority > 0 ? '!'.repeat(props.task.
         </span>
         <span v-if="task.priority > 0" class="m pri" :data-p="task.priority">{{ priText }}</span>
         <span v-if="task.deferCount > 0" class="m defer">延期 {{ task.deferCount }} 次</span>
-        <span v-if="listText && !showDate" class="m dim">{{ listText }}</span>
+        <span v-if="listText && showList !== false" class="m dim">{{ listText }}</span>
         <span v-if="task.notes" class="m dim note">
           <svg class="mi" viewBox="0 0 12 12" aria-hidden="true">
             <path d="M2.4 2.4h7.2v5.4L7.2 10.2H2.4z" fill="none" stroke="currentColor" stroke-width="1" stroke-linejoin="round" />

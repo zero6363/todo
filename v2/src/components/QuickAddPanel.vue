@@ -20,7 +20,8 @@ const DEFAULT: Settings = {
   defaultRemind: 15,
   defaultClock: '14:00',
   morningClock: '08:00',
-  accent: 'teal'
+  accent: 'teal',
+  startView: 'all'
 }
 
 const settings = ref<Settings>({ ...DEFAULT })
@@ -38,6 +39,16 @@ const timingError = ref('')
 const effectiveDate = computed(() => manualDate.value ?? preview.value?.dueDate ?? null)
 const effectiveTime = computed(() => manualTime.value ?? preview.value?.dueTime ?? null)
 const hasManual = computed(() => !!(manualDate.value || manualTime.value))
+
+function dateChip(s: string | null) {
+  if (!s) return ''
+  const base = humanDate(s, new Date())
+  if (['今天', '明天', '后天'].includes(base)) {
+    const d = new Date(`${s}T00:00:00`)
+    return `${base} · ${d.getMonth() + 1}月${d.getDate()}日`
+  }
+  return base
+}
 
 const accent = computed<AccentKey>(() => {
   const k = settings.value.accent as AccentKey
@@ -261,6 +272,7 @@ onBeforeUnmount(() => {
         </div>
 
         <div v-if="timingOpen" class="tedit" :title="timingError">
+          <span class="tlab">日期</span>
           <input
             v-model="dateText"
             class="tdi"
@@ -271,6 +283,7 @@ onBeforeUnmount(() => {
             @input="timingError = ''"
             @keydown.enter.prevent="applyTiming"
           />
+          <span class="tlab">时间</span>
           <input
             v-model="timeText"
             class="tti"
@@ -297,7 +310,7 @@ onBeforeUnmount(() => {
               title="点这里手动改日期"
               @click="toggleTiming"
             >
-              {{ humanDate(effectiveDate, new Date()) }}
+              {{ dateChip(effectiveDate) }}
             </button>
             <button
               v-if="effectiveTime"
@@ -470,6 +483,11 @@ onBeforeUnmount(() => {
   font-size: 11px;
   padding: 0 5px;
   outline: none;
+}
+.tlab {
+  font-size: 10px;
+  color: var(--ink-3);
+  white-space: nowrap;
 }
 .tdi {
   width: 92px;

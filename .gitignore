@@ -15,6 +15,9 @@ data/
 # 本地设计生成产物
 ui-design-runs/
 
+# 构建输出
+output/
+
 # 编辑器 / 系统
 .vscode/
 .idea/

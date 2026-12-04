@@ -1,7 +1,7 @@
 {
   "name": "qingdaiban-v2",
   "private": true,
-  "version": "2.0.0",
+  "version": "2.2.0",
   "type": "module",
   "description": "轻待办 v2 — 本地单机待办，Vue 3 + Tauri 2",
   "scripts": {

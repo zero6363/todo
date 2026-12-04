@@ -2,7 +2,7 @@
 import { computed } from 'vue'
 import type { Task } from '@/api/types'
 import TaskRow from './TaskRow.vue'
-import { hm, ymd } from '@/lib/date'
+import { hm, weekdayLabel, ymd } from '@/lib/date'
 import type { FilterKind } from '@/stores/app'
 
 const props = defineProps<{
@@ -21,8 +21,18 @@ type Item = { kind: 'task'; task: Task } | { kind: 'now' }
 interface Group {
   key: string
   label: string
+  date?: string
   items: Item[]
   count: number
+}
+
+function monthDay(s: string) {
+  const d = new Date(`${s}T00:00:00`)
+  return `${d.getMonth() + 1}月${d.getDate()}日`
+}
+
+function dateWithWeekday(s: string) {
+  return `${monthDay(s)} ${weekdayLabel(s)}`
 }
 
 function build(): Group[] {
@@ -65,9 +75,9 @@ function build(): Group[] {
   }
 
   const groups: Group[] = []
-  const push = (key: string, label: string, list: Task[]) => {
+  const push = (key: string, label: string, list: Task[], date?: string) => {
     if (!list.length) return
-    groups.push({ key, label, items: list.map((t) => ({ kind: 'task', task: t })), count: list.length })
+    groups.push({ key, label, date, items: list.map((t) => ({ kind: 'task', task: t })), count: list.length })
   }
   push('overdue', '已逾期', overdue)
 
@@ -94,9 +104,12 @@ function build(): Group[] {
     }
     push('none', '未排时间', buckets.none)
   } else {
-    push('today', '今天', buckets.today)
-    push('tomorrow', '明天', buckets.tomorrow)
-    push('later', '之后', buckets.later)
+    push('today', '今天', buckets.today, monthDay(today))
+    push('tomorrow', '明天', buckets.tomorrow, monthDay(ymd(new Date(props.nowTs + 86400000))))
+    const laterDates = [...new Set(buckets.later.map((t) => t.dueDate).filter((d): d is string => !!d))].sort()
+    for (const d of laterDates) {
+      push(`later-${d}`, '之后', buckets.later.filter((t) => t.dueDate === d), dateWithWeekday(d))
+    }
     push('none', '未排时间', buckets.none)
   }
   return groups
@@ -115,6 +128,7 @@ const nowText = computed(() => hm(new Date(props.nowTs)))
     <section v-for="g in groups" :key="g.key" class="group">
       <div class="ghead">
         <span class="glabel">{{ g.label }}</span>
+        <span v-if="g.date" class="gdate">{{ g.date }}</span>
         <span v-if="g.count" class="gcount num">{{ g.count }}</span>
       </div>
       <div class="grows">
@@ -134,6 +148,7 @@ const nowText = computed(() => hm(new Date(props.nowTs)))
             :selected="it.task.id === selectedId"
             :now-ts="nowTs"
             :show-date="kind !== 'today'"
+            :show-list="kind !== 'list'"
             @select="$emit('select', $event)"
             @toggle="(id, done) => $emit('toggle', id, done)"
           />
@@ -166,6 +181,17 @@ const nowText = computed(() => hm(new Date(props.nowTs)))
   font-size: 10.5px;
   letter-spacing: 0.14em;
   color: var(--ink-3);
+}
+.gdate {
+  margin-left: -4px;
+  font-size: 10.5px;
+  color: var(--ink-3);
+  opacity: 0.72;
+}
+.gdate::before {
+  content: '·';
+  margin-right: 5px;
+  opacity: 0.55;
 }
 .gcount {
   font-size: 10.5px;

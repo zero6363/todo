@@ -532,6 +532,23 @@ mod tests {
     }
 
     #[test]
+    fn detail_schedule_phrases_keep_explicit_fields_only() {
+        let p = parse("明天8点", at("2026-12-03 09:00"));
+        assert_eq!(p.due_date.as_deref(), Some("2026-12-04"));
+        assert_eq!(p.due_time.as_deref(), Some("08:00"));
+
+        // 只写了日期时不补默认钟点，详情页据此保留任务原时间
+        let p = parse("后天", at("2026-12-03 09:00"));
+        assert_eq!(p.due_date.as_deref(), Some("2026-12-05"));
+        assert_eq!(p.due_time, None);
+
+        // 2026-12-03 周四，「下周一」= 12-07
+        let p = parse("下周一 14:00", at("2026-12-03 09:00"));
+        assert_eq!(p.due_date.as_deref(), Some("2026-12-07"));
+        assert_eq!(p.due_time.as_deref(), Some("14:00"));
+    }
+
+    #[test]
     fn repeat_weekly() {
         let p = parse("每周一 十点 站会", at("2026-12-03 09:00"));
         assert_eq!(p.repeat_rule.as_deref(), Some("weekly:0"));

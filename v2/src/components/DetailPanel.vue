@@ -1,7 +1,8 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
-import { NButton, NDatePicker, NInput, NSelect, NSwitch, NTimePicker } from 'naive-ui'
-import type { Task } from '@/api/types'
+import { NButton, NDatePicker, NInput, NPopconfirm, NSelect, NSwitch, NTimePicker } from 'naive-ui'
+import { api } from '@/api'
+import type { Parsed, Task, TaskPatch } from '@/api/types'
 import DetailOverview from '@/components/DetailOverview.vue'
 import { removeTask, state, toggleTask, updateTask } from '@/stores/app'
 import { addDays, humanDate, parseStamp, ymd } from '@/lib/date'
@@ -23,12 +24,33 @@ const savedNotes = ref('')
 const savedFlash = ref(false)
 let flashTimer: number | undefined
 
+const naturalText = ref('')
+const naturalPreview = ref<Parsed | null>(null)
+const naturalPreviewFor = ref('')
+const naturalBusy = ref(false)
+const naturalError = ref('')
+let naturalTimer: number | undefined
+let naturalSeq = 0
+
+const commonTimes = ['08:00', '09:00', '12:00', '14:00', '18:00', '20:00']
+
+function resetNatural() {
+  window.clearTimeout(naturalTimer)
+  naturalSeq++
+  naturalText.value = ''
+  naturalPreview.value = null
+  naturalPreviewFor.value = ''
+  naturalBusy.value = false
+  naturalError.value = ''
+}
+
 function loadFrom(t: Task) {
   editId.value = t.id
   title.value = t.title
   notes.value = t.notes
   savedTitle.value = t.title
   savedNotes.value = t.notes
+  resetNatural()
 }
 
 /** 把还没提交的标题/备注写回去（切任务、Ctrl+S、点保存时用） */
@@ -65,7 +87,93 @@ watch(
 )
 
 const task = computed(() => props.task)
+const completed = computed(() => !!task.value?.completed)
 const today = computed(() => ymd(new Date(props.nowTs)))
+
+watch(naturalText, (v) => {
+  window.clearTimeout(naturalTimer)
+  naturalError.value = ''
+  const clean = v.trim()
+  if (!clean) {
+    naturalSeq++
+    naturalPreview.value = null
+    naturalPreviewFor.value = ''
+    naturalBusy.value = false
+    return
+  }
+  naturalTimer = window.setTimeout(() => void parseNatural(clean), 180)
+})
+
+async function parseNatural(clean: string) {
+  const seq = ++naturalSeq
+  naturalBusy.value = true
+  naturalError.value = ''
+  try {
+    const p = await api.parseSchedule(clean)
+    if (seq !== naturalSeq) return
+    naturalPreview.value = p
+    naturalPreviewFor.value = clean
+    if (!p.dueDate && !p.dueTime) naturalError.value = '没识别到日期或时间'
+  } catch {
+    if (seq !== naturalSeq) return
+    naturalPreview.value = null
+    naturalPreviewFor.value = ''
+    naturalError.value = '识别失败，请再试一次'
+  } finally {
+    if (seq === naturalSeq) naturalBusy.value = false
+  }
+}
+
+async function applyNatural() {
+  const clean = naturalText.value.trim()
+  if (!clean || !task.value) return
+  window.clearTimeout(naturalTimer)
+  let p = naturalPreview.value
+  if (!p || naturalPreviewFor.value !== clean) {
+    await parseNatural(clean)
+    p = naturalPreview.value
+  }
+  if (!p || (!p.dueDate && !p.dueTime)) {
+    naturalError.value = '没识别到日期或时间'
+    return
+  }
+  const next: TaskPatch = { id: task.value.id }
+  if (p.dueDate) next.dueDate = p.dueDate
+  if (p.dueTime) next.dueTime = p.dueTime
+  patch(next)
+  naturalText.value = ''
+  flashSaved()
+}
+
+/** 「下周一」按下一个自然周算，即使今天就是周一，也落在一周后 */
+const nextMonday = computed(() => {
+  const base = new Date(`${today.value}T00:00:00`)
+  const delta = ((1 - base.getDay() + 7) % 7) || 7
+  return addDays(today.value, delta)
+})
+
+const nextMonthFirst = computed(() => {
+  const d = new Date(`${today.value}T00:00:00`)
+  return ymd(new Date(d.getFullYear(), d.getMonth() + 1, 1))
+})
+
+const naturalHint = computed(() => {
+  if (naturalError.value) return naturalError.value
+  if (naturalBusy.value) return '识别中…'
+  const p = naturalPreview.value
+  if (!p) return '例如：明天8点、下周一 14:00'
+  if (!p.dueDate && !p.dueTime) return '没识别到日期或时间'
+  const parts: string[] = []
+  if (p.dueDate) parts.push(humanDate(p.dueDate, new Date(props.nowTs)))
+  if (p.dueTime) parts.push(p.dueTime)
+  else if (p.dueDate) parts.push('保留原时间')
+  if (!p.dueDate && p.dueTime) parts.push('保留原日期')
+  return `识别为 ${parts.join(' ')}`
+})
+
+const canApplyNatural = computed(
+  () => !!naturalPreview.value && (!!naturalPreview.value.dueDate || !!naturalPreview.value.dueTime) && !naturalBusy.value
+)
 
 const remindOptions = computed(() => {
   const base = [
@@ -89,7 +197,9 @@ const remindValue = computed(() => (task.value?.remindOffset === null || task.va
 
 const remindHint = computed(() => {
   const t = task.value
-  if (!t || !t.remindAt) return '到点不会有提醒'
+  if (!t) return '到点不会有提醒'
+  if (t.completed) return '已完成，不会提醒'
+  if (!t.remindAt) return '到点不会有提醒'
   const at = parseStamp(t.remindAt)
   const when = `${humanDate(ymd(at), new Date(props.nowTs))} ${String(at.getHours()).padStart(2, '0')}:${String(at.getMinutes()).padStart(2, '0')}`
   return at.getTime() < props.nowTs ? `提醒时间已过：${when}` : `将在 ${when} 提醒`
@@ -167,6 +277,8 @@ onMounted(() => window.addEventListener('keydown', onKey, true))
 onBeforeUnmount(() => {
   window.removeEventListener('keydown', onKey, true)
   window.clearTimeout(flashTimer)
+  window.clearTimeout(naturalTimer)
+  naturalSeq++
   flush()
 })
 function setRemind(v: string | number) {
@@ -214,6 +326,37 @@ function setList(v: number) {
           @keydown.enter="commitTitle"
         />
 
+        <div v-if="!completed" class="smart">
+          <div class="smart-hd">
+            <span class="smart-label">一句话改时间</span>
+            <span class="smart-hint" :class="{ bad: !!naturalError, on: canApplyNatural }">{{ naturalHint }}</span>
+          </div>
+          <div class="smart-row">
+            <NInput
+              v-model:value="naturalText"
+              size="small"
+              placeholder="明天8点 / 下周一 14:00"
+              :input-props="{ spellcheck: false }"
+              @keydown.enter.prevent="applyNatural"
+            >
+              <template #prefix>
+                <svg class="smart-ico" viewBox="0 0 16 16" aria-hidden="true">
+                  <circle cx="8" cy="8" r="5.4" fill="none" stroke="currentColor" stroke-width="1.15" />
+                  <path d="M8 4.8V8l2.2 1.4" fill="none" stroke="currentColor" stroke-width="1.15" stroke-linecap="round" stroke-linejoin="round" />
+                </svg>
+              </template>
+            </NInput>
+            <button
+              class="smart-btn"
+              :disabled="!canApplyNatural"
+              title="应用识别到的日期和时间（回车也可以）"
+              @click="applyNatural"
+            >
+              应用
+            </button>
+          </div>
+        </div>
+
         <div class="field">
           <div class="flabel">日期</div>
           <div class="fbody">
@@ -223,14 +366,17 @@ function setList(v: number) {
               type="date"
               size="small"
               clearable
+              :disabled="completed"
               placeholder="选择日期"
               class="fcontrol"
               @update:formatted-value="(v: any) => setDate(v)"
             />
             <div class="quick">
-              <button class="qchip" :class="{ on: dueDate === today }" @click="quickDate(0)">今天</button>
-              <button class="qchip" :class="{ on: dueDate === addDays(today, 1) }" @click="quickDate(1)">明天</button>
-              <button class="qchip" :class="{ on: dueDate === addDays(today, 2) }" @click="quickDate(2)">后天</button>
+              <button class="qchip" :class="{ on: dueDate === today }" :disabled="completed" @click="quickDate(0)">今天</button>
+              <button class="qchip" :class="{ on: dueDate === addDays(today, 1) }" :disabled="completed" @click="quickDate(1)">明天</button>
+              <button class="qchip" :class="{ on: dueDate === addDays(today, 2) }" :disabled="completed" @click="quickDate(2)">后天</button>
+              <button class="qchip" :class="{ on: dueDate === nextMonday }" :disabled="completed" @click="setDate(nextMonday)">下周一</button>
+              <button class="qchip" :class="{ on: dueDate === nextMonthFirst }" :disabled="completed" @click="setDate(nextMonthFirst)">下月1号</button>
             </div>
           </div>
         </div>
@@ -244,10 +390,23 @@ function setList(v: number) {
               value-format="HH:mm"
               size="small"
               clearable
+              :disabled="completed"
               placeholder="选择时间"
               class="fcontrol"
               @update:formatted-value="(v: any) => setTime(v)"
             />
+            <div class="quick times">
+              <button
+                v-for="t in commonTimes"
+                :key="t"
+                class="qchip num"
+                :class="{ on: dueTime === t }"
+                :disabled="completed"
+                @click="setTime(t)"
+              >
+                {{ t }}
+              </button>
+            </div>
           </div>
         </div>
 
@@ -258,6 +417,7 @@ function setList(v: number) {
               :value="remindValue"
               :options="remindOptions"
               size="small"
+              :disabled="completed"
               class="fcontrol"
               @update:value="setRemind"
             />
@@ -272,11 +432,13 @@ function setList(v: number) {
               :value="repeatValue"
               :options="repeatOptions(repeatValue)"
               size="small"
+              :disabled="completed"
+              :menu-props="{ style: 'max-height: 240px; overflow-y: auto;' }"
               class="fcontrol"
               @update:value="setRepeat"
             />
             <div v-if="baseRepeat" class="fmode">
-              <NSwitch :value="doneBased" size="small" @update:value="setRepeatMode" />
+              <NSwitch :value="doneBased" size="small" :disabled="completed" @update:value="setRepeatMode" />
               <span class="fmode-t">{{ doneBased ? '按完成算' : '按日程算' }}</span>
               <span class="fmode-h">{{ doneBased ? '勾完那一刻起排下一次' : '顺着原定日期往后排' }}</span>
             </div>
@@ -336,14 +498,25 @@ function setList(v: number) {
       </div>
 
       <div class="foot">
-        <NButton size="small" type="primary" @click="saveNow">保存</NButton>
+        <NButton size="small" type="primary" title="标题和备注失焦后自动保存；点此立即保存" @click="saveNow">保存</NButton>
         <NButton size="small" @click="toggleTask(task.id, !task.completed)">
           {{ task.completed ? '取消完成' : '完成' }}
         </NButton>
-        <span v-if="savedFlash" class="saved">已保存</span>
+        <span class="saved" :class="{ flash: savedFlash }" title="标题和备注失焦后自动保存">
+          {{ savedFlash ? '已保存' : '自动保存' }}
+        </span>
         <span class="spacer" />
         <span class="kbd" title="也可以按 Ctrl+S">Ctrl+S</span>
-        <NButton size="small" quaternary type="error" @click="removeTask(task.id)">删除</NButton>
+        <NPopconfirm
+          positive-text="删除"
+          negative-text="取消"
+          @positive-click="removeTask(task.id)"
+        >
+          <template #trigger>
+            <NButton size="small" quaternary type="error">删除</NButton>
+          </template>
+          删除这条任务？删除后不能撤销。
+        </NPopconfirm>
       </div>
     </template>
 
@@ -458,10 +631,81 @@ function setList(v: number) {
   color: var(--ink-3);
   margin-top: 4px;
 }
+.smart {
+  margin: 2px 0 6px;
+  padding: 9px 10px 10px;
+  border: 1px solid var(--hair-2);
+  border-radius: 8px;
+  background: var(--panel-2);
+}
+.smart-hd {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  margin-bottom: 6px;
+}
+.smart-label {
+  flex: 0 0 auto;
+  font-size: 11.5px;
+  color: var(--ink-2);
+}
+.smart-hint {
+  flex: 1;
+  min-width: 0;
+  text-align: right;
+  font-size: 11px;
+  color: var(--ink-3);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.smart-hint.on {
+  color: var(--accent);
+}
+.smart-hint.bad {
+  color: var(--down);
+}
+.smart-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.smart-row :deep(.n-input) {
+  flex: 1;
+  min-width: 0;
+}
+.smart-ico {
+  width: 13px;
+  height: 13px;
+  color: var(--ink-3);
+}
+.smart-btn {
+  flex: 0 0 auto;
+  height: 28px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: 6px;
+  background: var(--accent);
+  color: var(--accent-ink);
+  font-size: 12px;
+  cursor: default;
+}
+.smart-btn:hover:not(:disabled) {
+  background: var(--accent-hover);
+}
+.smart-btn:disabled {
+  background: var(--hair-2);
+  color: var(--ink-3);
+}
 .quick {
   display: flex;
-  gap: 4px;
+  flex-wrap: wrap;
+  gap: 5px 4px;
   margin-top: 6px;
+}
+.times .qchip {
+  font-size: 10.5px;
+  padding: 1px 5px;
 }
 .qchip {
   border: 1px solid var(--hair-2);
@@ -474,6 +718,12 @@ function setList(v: number) {
 }
 .qchip:hover {
   background: var(--hover);
+}
+.qchip:disabled {
+  opacity: 0.55;
+}
+.qchip:disabled:hover {
+  background: transparent;
 }
 .qchip.on {
   background: var(--accent-soft);
@@ -538,6 +788,10 @@ function setList(v: number) {
 }
 .saved {
   font-size: 11px;
+  color: var(--ink-3);
+  white-space: nowrap;
+}
+.saved.flash {
   color: var(--ok);
 }
 .kbd {

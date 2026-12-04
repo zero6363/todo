@@ -52,6 +52,8 @@ pub struct Settings {
     pub morning_clock: String,
     /// 强调色：teal / indigo / ink
     pub accent: String,
+    /// 启动时先打开哪个视图：all / today
+    pub start_view: String,
 }
 
 impl Default for Settings {
@@ -64,6 +66,7 @@ impl Default for Settings {
             default_clock: "14:00".into(),
             morning_clock: "08:00".into(),
             accent: "teal".into(),
+            start_view: "all".into(),
         }
     }
 }

@@ -69,10 +69,12 @@ function listCount(l: TaskList) {
       <div class="foot">
         <button class="nav subtle" @click="$emit('settings')">
           <svg class="ico" viewBox="0 0 16 16" aria-hidden="true">
-            <path d="M8 1.9a4.1 4.1 0 00-4.1 4.1c0 3.1-1.2 4-1.2 4h10.6s-1.2-.9-1.2-4A4.1 4.1 0 008 1.9z" fill="none" stroke="currentColor" stroke-width="1.15" stroke-linejoin="round" />
-            <path d="M6.4 12.4a1.7 1.7 0 003.2 0" fill="none" stroke="currentColor" stroke-width="1.15" stroke-linecap="round" />
+            <path d="M2.5 4.5h11M2.5 8h11M2.5 11.5h11" fill="none" stroke="currentColor" stroke-width="1.1" stroke-linecap="round" />
+            <circle cx="5" cy="4.5" r="1.25" fill="var(--panel-2)" stroke="currentColor" stroke-width="1.05" />
+            <circle cx="10.5" cy="8" r="1.25" fill="var(--panel-2)" stroke="currentColor" stroke-width="1.05" />
+            <circle cx="7" cy="11.5" r="1.25" fill="var(--panel-2)" stroke="currentColor" stroke-width="1.05" />
           </svg>
-          <span class="label">提醒与稍后</span>
+          <span class="label">设置</span>
         </button>
       </div>
     </div>

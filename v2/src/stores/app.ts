@@ -16,7 +16,8 @@ const defaultSettings: Settings = {
   defaultRemind: 15,
   defaultClock: '14:00',
   morningClock: '08:00',
-  accent: 'teal'
+  accent: 'teal',
+  startView: 'all'
 }
 
 export const state = reactive({
@@ -26,9 +27,11 @@ export const state = reactive({
   lists: [] as TaskList[],
   settings: { ...defaultSettings },
   dbPath: '',
-  filter: { kind: 'today' } as Filter,
+  filter: { kind: 'all' } as Filter,
+  searchQuery: '',
   selectedId: null as number | null,
   reminders: [] as Task[],
+  undo: null as { taskId: number; title: string } | null,
   nowTs: Date.now(),
   settingsOpen: false
 })
@@ -65,17 +68,30 @@ export const counts = computed(() => {
 
 export const visibleTasks = computed(() => {
   const today = ymd(new Date(state.nowTs))
+  const terms = state.searchQuery.trim().toLocaleLowerCase().split(/\s+/).filter(Boolean)
   return state.tasks.filter((t) => {
+    let inView = false
     switch (state.filter.kind) {
       case 'today':
-        return !t.completed && (!t.dueDate || t.dueDate <= today)
+        inView = !t.completed && (!t.dueDate || t.dueDate <= today)
+        break
       case 'done':
-        return t.completed
+        inView = t.completed
+        break
       case 'list':
-        return !t.completed && t.listId === state.filter.listId
+        inView = !t.completed && t.listId === state.filter.listId
+        break
       default:
-        return !t.completed
+        inView = !t.completed
+        break
     }
+    if (!inView) return false
+    if (!terms.length) return true
+
+    const haystack = [t.title, t.notes, t.listName, t.dueDate ?? '', t.dueTime ?? '']
+      .join('\n')
+      .toLocaleLowerCase()
+    return terms.every((term) => haystack.includes(term))
   })
 })
 
@@ -102,6 +118,7 @@ export async function load() {
     state.error = ''
     if (!loadedOnce) {
       loadedOnce = true
+      state.filter = { kind: state.settings.startView === 'today' ? 'today' : 'all' }
       if (state.selectedId === null) selectFirstVisible()
     } else {
       reconcileSelection()
@@ -126,9 +143,13 @@ export async function addTask(text: string, timing?: TaskTiming): Promise<number
   if (!clean) return null
   try {
     const id = await api.addTask(clean, timing)
-    state.filter = { kind: 'today' }
     await refresh()
-    // 加的是今天/逾期的任务就顺手打开它；排到以后的不抢当前选中
+    // 当前筛选看不到新任务（比如在「已完成」、别的清单，或搜索词把它挡住了）
+    // 时切到「全部」；如果还处于搜索态，必须把搜索词一起清掉，否则新任务仍然不可见。
+    if (!visibleTasks.value.some((t) => t.id === id)) {
+      state.filter = { kind: 'all' }
+      if (state.searchQuery.trim()) state.searchQuery = ''
+    }
     if (visibleTasks.value.some((t) => t.id === id)) state.selectedId = id
     return id
   } catch (e) {
@@ -146,14 +167,44 @@ export async function updateTask(patch: TaskPatch) {
   }
 }
 
+let undoTimer: number | undefined
+
+function clearUndo() {
+  if (undoTimer) window.clearTimeout(undoTimer)
+  undoTimer = undefined
+  state.undo = null
+}
+
 export async function toggleTask(id: number, done: boolean) {
+  const before = state.tasks.find((t) => t.id === id)
   try {
     await api.toggleTask(id, done)
     await refresh()
     state.reminders = state.reminders.filter((t) => t.id !== id)
+    if (done) {
+      clearUndo()
+      state.undo = { taskId: id, title: before?.title ?? '这条任务' }
+      undoTimer = window.setTimeout(() => {
+        state.undo = null
+        undoTimer = undefined
+      }, 6000)
+    } else if (state.undo?.taskId === id) {
+      clearUndo()
+    }
   } catch (e) {
     state.error = String(e)
   }
+}
+
+export async function undoComplete() {
+  const pending = state.undo
+  if (!pending) return
+  clearUndo()
+  await toggleTask(pending.taskId, false)
+}
+
+export function dismissUndo() {
+  clearUndo()
 }
 
 export async function removeTask(id: number) {
@@ -165,6 +216,7 @@ export async function removeTask(id: number) {
       const idx = list.findIndex((t) => t.id === id)
       fallback = list[idx + 1]?.id ?? list[idx - 1]?.id ?? null
     }
+    if (state.undo?.taskId === id) clearUndo()
     await api.deleteTask(id)
     if (wasSelected) state.selectedId = fallback
     await refresh()

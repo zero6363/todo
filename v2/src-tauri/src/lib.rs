@@ -1,4 +1,4 @@
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicI64, Ordering};
 use std::sync::Mutex;
 use std::time::Duration;
@@ -23,6 +23,141 @@ const REMINDER_MARGIN: f64 = 16.0;
 const QUICK_WIDTH: f64 = 420.0;
 const QUICK_HEIGHT: f64 = 148.0;
 
+/// 开机自启时带这个参数：启动后只留托盘，不弹主窗
+const AUTOSTART_ARG: &str = "--autostart";
+#[cfg(windows)]
+const AUTOSTART_KEY: &str = r"Software\Microsoft\Windows\CurrentVersion\Run";
+#[cfg(windows)]
+const AUTOSTART_VALUE: &str = "LightTodo";
+
+fn launched_at_login() -> bool {
+    std::env::args().any(|arg| arg == AUTOSTART_ARG)
+}
+
+/// 写进 Run 项的命令：带引号的可执行文件路径 + 自启参数
+#[cfg(windows)]
+fn autostart_command() -> Result<String, String> {
+    let exe = std::env::current_exe().map_err(err)?;
+    Ok(format!("\"{}\" {AUTOSTART_ARG}", exe.display()))
+}
+
+#[cfg(windows)]
+fn autostart_enabled() -> Result<bool, String> {
+    use winreg::enums::{HKEY_CURRENT_USER, KEY_READ};
+    use winreg::RegKey;
+
+    let hkcu = RegKey::predef(HKEY_CURRENT_USER);
+    match hkcu.open_subkey_with_flags(AUTOSTART_KEY, KEY_READ) {
+        Ok(key) => match key.get_value::<String, _>(AUTOSTART_VALUE) {
+            // 值存在就算开着；如果路径是旧安装留下的，下次保存会重写成当前 exe
+            Ok(_) => Ok(true),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(false),
+            Err(e) => Err(format!("读取开机自启失败: {e}")),
+        },
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(false),
+        Err(e) => Err(format!("读取开机自启失败: {e}")),
+    }
+}
+
+#[cfg(windows)]
+fn write_autostart(enabled: bool) -> Result<(), String> {
+    use winreg::enums::HKEY_CURRENT_USER;
+    use winreg::RegKey;
+
+    let hkcu = RegKey::predef(HKEY_CURRENT_USER);
+    let (key, _) = hkcu
+        .create_subkey(AUTOSTART_KEY)
+        .map_err(|e| format!("打开启动项失败: {e}"))?;
+    if enabled {
+        let command = autostart_command()?;
+        key.set_value(AUTOSTART_VALUE, &command)
+            .map_err(|e| format!("写入开机自启失败: {e}"))?;
+    } else {
+        match key.delete_value(AUTOSTART_VALUE) {
+            Ok(()) => {}
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(e) => return Err(format!("取消开机自启失败: {e}")),
+        }
+    }
+    Ok(())
+}
+
+#[cfg(not(windows))]
+fn autostart_enabled() -> Result<bool, String> {
+    Ok(false)
+}
+
+#[cfg(not(windows))]
+fn write_autostart(_enabled: bool) -> Result<(), String> {
+    Err("开机自启目前只支持 Windows".into())
+}
+
+#[tauri::command]
+fn get_autostart() -> Result<bool, String> {
+    autostart_enabled()
+}
+
+#[tauri::command]
+fn set_autostart(enabled: bool) -> Result<(), String> {
+    write_autostart(enabled)
+}
+
+/// 打开数据目录，方便用户自己拷贝/查看。
+#[tauri::command]
+fn open_data_dir(state: State<AppState>) -> Result<(), String> {
+    let db_path = Path::new(&state.db_path);
+    let dir = db_path.parent().ok_or_else(|| "找不到数据目录".to_string())?;
+    #[cfg(target_os = "windows")]
+    {
+        std::process::Command::new("explorer")
+            .arg(dir)
+            .spawn()
+            .map_err(|e| format!("打开数据目录失败：{e}"))?;
+        return Ok(());
+    }
+    #[cfg(target_os = "macos")]
+    {
+        std::process::Command::new("open")
+            .arg(dir)
+            .spawn()
+            .map_err(|e| format!("打开数据目录失败：{e}"))?;
+        return Ok(());
+    }
+    #[cfg(all(not(target_os = "windows"), not(target_os = "macos")))]
+    {
+        std::process::Command::new("xdg-open")
+            .arg(dir)
+            .spawn()
+            .map_err(|e| format!("打开数据目录失败：{e}"))?;
+        Ok(())
+    }
+}
+
+/// 用 SQLite 的 VACUUM INTO 导出一份一致快照，放到数据库同级的 backups 目录。
+#[tauri::command]
+fn backup_database(state: State<AppState>) -> Result<String, String> {
+    let db_path = Path::new(&state.db_path);
+    let dir = db_path
+        .parent()
+        .ok_or_else(|| "找不到数据目录".to_string())?
+        .join("backups");
+    std::fs::create_dir_all(&dir).map_err(|e| format!("创建备份目录失败：{e}"))?;
+
+    let stamp = db::now().format("%Y%m%d-%H%M%S");
+    let mut target = dir.join(format!("LightTodo-{stamp}.db"));
+    let mut n = 1;
+    while target.exists() {
+        target = dir.join(format!("LightTodo-{stamp}-{n}.db"));
+        n += 1;
+    }
+
+    let escaped = target.to_string_lossy().replace('\'', "''");
+    let conn = state.db.lock().map_err(|e| format!("数据库正忙：{e}"))?;
+    conn.execute_batch(&format!("VACUUM INTO '{escaped}'"))
+        .map_err(|e| format!("备份失败：{e}"))?;
+    Ok(target.to_string_lossy().to_string())
+}
+
 struct AppState {
     db: Mutex<Connection>,
     db_path: String,
@@ -43,49 +178,146 @@ fn user_db_path() -> PathBuf {
 /// 老版本把库放在 exe 同目录 data\todo.db。首次启动时把它搬到用户目录，
 /// 搬完旧文件留在原地不删，方便回退。
 fn migrate_legacy_db(target: &PathBuf) {
-    if target.exists() {
-        // 正常库直接用了；0 字节多半是上次启动中途失败，当没建过重来
-        if std::fs::metadata(target).map(|m| m.len() > 0).unwrap_or(false) {
-            return;
+    // 如果用户把 v1 的 todo.db 直接盖到新库上，旧的 -wal 里可能还是空库的页；
+    // 先检查主库本身有没有任务，有就丢掉不匹配的 WAL，避免“复制了旧库却看不到数据”。
+    repair_stale_wal(target);
+
+    let target_has_tasks = if target.exists() {
+        db_task_count(target)
+    } else {
+        None
+    };
+
+    let target_missing_or_empty = !target.exists()
+        || std::fs::metadata(target)
+            .map(|m| m.len() == 0)
+            .unwrap_or(false);
+
+    // 新库已经有任务就绝不覆盖，避免把用户后来记的东西冲掉。
+    if target_has_tasks == Some(0) || target_missing_or_empty {
+        // 空库 / 0 字节库可以接收旧数据；非空库但读不出来时保持原样。
+        if target.exists() && std::fs::metadata(target).map(|m| m.len() == 0).unwrap_or(false) {
+            let _ = std::fs::remove_file(target);
         }
-        let _ = std::fs::remove_file(target);
+        if let Some(old) = find_legacy_db(target) {
+            if db_task_count(&old).unwrap_or(0) > 0 {
+                let _ = import_db_snapshot(&old, target);
+            }
+        }
     }
-    let Some(old) = std::env::current_exe()
+}
+
+fn db_task_count(path: &Path) -> Option<i64> {
+    let conn = Connection::open_with_flags(path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY).ok()?;
+    conn.query_row("SELECT COUNT(*) FROM tasks", [], |r| r.get(0))
+        .ok()
+}
+
+/// 主库被外部替换、但旁边还躺着旧 WAL 时，SQLite 可能优先读 WAL 里的旧页。
+/// 做法：只复制主 db 文件到一个没有 WAL 的临时文件，看看里面是否有任务；
+/// 有的话就用这份主库快照替换目标库，并把旧 WAL 留一份备份。
+fn repair_stale_wal(target: &Path) {
+    if !target.exists() {
+        return;
+    }
+    let wal = PathBuf::from(format!("{}-wal", target.to_string_lossy()));
+    if !wal.exists() {
+        return;
+    }
+    // 正常打开时已经能看到任务，说明 WAL 和主库是一致的，不要动
+    if db_task_count(target).unwrap_or(0) > 0 {
+        return;
+    }
+
+    let main_only = target.with_extension("mainonly");
+    let main_wal = PathBuf::from(format!("{}-wal", main_only.to_string_lossy()));
+    let main_shm = PathBuf::from(format!("{}-shm", main_only.to_string_lossy()));
+    let _ = std::fs::remove_file(&main_wal);
+    let _ = std::fs::remove_file(&main_shm);
+    let _ = std::fs::remove_file(&main_only);
+    if std::fs::copy(target, &main_only).is_err() {
+        return;
+    }
+    let main_tasks = db_task_count(&main_only).unwrap_or(0);
+    if main_tasks > 0 {
+        let stamp = db::now().format("%Y%m%d-%H%M%S");
+        let wal_backup = target.with_extension(format!("db.wal.bak-{stamp}"));
+        let _ = std::fs::copy(&wal, &wal_backup);
+        let _ = import_db_snapshot(&main_only, target);
+    }
+    let _ = std::fs::remove_file(&main_only);
+    let _ = std::fs::remove_file(&main_wal);
+    let _ = std::fs::remove_file(&main_shm);
+}
+
+fn find_legacy_db(target: &Path) -> Option<PathBuf> {
+    let mut candidates = Vec::new();
+    if let Some(dir) = std::env::current_exe()
         .ok()
         .and_then(|p| p.parent().map(|x| x.to_path_buf()))
-        .map(|d| d.join("data").join("todo.db"))
-    else {
-        return;
-    };
-    if !old.exists() || &old == target {
-        return;
+    {
+        candidates.push(dir.join("data").join("todo.db"));
+        candidates.push(dir.join("todo.db"));
     }
-    if let Some(dir) = target.parent() {
-        let _ = std::fs::create_dir_all(dir);
+    if let Ok(cwd) = std::env::current_dir() {
+        candidates.push(cwd.join("data").join("todo.db"));
+        candidates.push(cwd.join("todo.db"));
     }
+    candidates.retain(|p| p != target && p.exists());
+    candidates.into_iter().find(|p| db_task_count(p).unwrap_or(0) > 0)
+}
+
+fn import_db_snapshot(old: &Path, target: &Path) -> bool {
+    let tmp = target.with_extension("importing");
+    let tmp_wal = PathBuf::from(format!("{}-wal", tmp.to_string_lossy()));
+    let tmp_shm = PathBuf::from(format!("{}-shm", tmp.to_string_lossy()));
+    let _ = std::fs::remove_file(&tmp_wal);
+    let _ = std::fs::remove_file(&tmp_shm);
+    let _ = std::fs::remove_file(&tmp);
 
     // 优先用 SQLite 自己导出一份干净快照（会把 WAL 里的内容也算进去）
-    if let Ok(conn) = Connection::open_with_flags(
-        &old,
-        rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY,
-    ) {
-        let escaped = target.to_string_lossy().replace('\'', "''");
-        if conn.execute_batch(&format!("VACUUM INTO '{escaped}'")).is_ok() {
-            return;
-        }
+    let snapshotted = if let Ok(conn) =
+        Connection::open_with_flags(old, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)
+    {
+        let escaped = tmp.to_string_lossy().replace('\'', "''");
+        conn.execute_batch(&format!("VACUUM INTO '{escaped}'"))
+            .is_ok()
+    } else {
+        false
+    };
+    if !snapshotted {
+        let _ = std::fs::remove_file(&tmp);
+        return false;
     }
 
-    // 兜底：连 -wal / -shm 一起拷走
-    if std::fs::copy(&old, target).is_err() {
-        return;
+    // 保留旧的新库，导入失败还能找回来
+    let mut backup: Option<PathBuf> = None;
+    if target.exists() {
+        let stamp = db::now().format("%Y%m%d-%H%M%S");
+        let mut backup_path = target.with_extension(format!("db.bak-{stamp}"));
+        let mut n = 1;
+        while backup_path.exists() {
+            backup_path = target.with_extension(format!("db.bak-{stamp}-{n}"));
+            n += 1;
+        }
+        if std::fs::rename(target, &backup_path).is_err() {
+            let _ = std::fs::remove_file(&tmp);
+            return false;
+        }
+        backup = Some(backup_path);
     }
     for suffix in ["-wal", "-shm"] {
-        let from = PathBuf::from(format!("{}{suffix}", old.to_string_lossy()));
-        if from.exists() {
-            let to = PathBuf::from(format!("{}{suffix}", target.to_string_lossy()));
-            let _ = std::fs::copy(from, to);
-        }
+        let sidecar = PathBuf::from(format!("{}{suffix}", target.to_string_lossy()));
+        let _ = std::fs::remove_file(sidecar);
     }
+    if std::fs::rename(&tmp, target).is_err() {
+        let _ = std::fs::remove_file(&tmp);
+        if let Some(old_target) = backup {
+            let _ = std::fs::rename(old_target, target);
+        }
+        return false;
+    }
+    true
 }
 
 fn resolve_db_path() -> PathBuf {
@@ -111,6 +343,13 @@ fn parse_preview(state: State<'_, AppState>, text: String) -> Parsed {
         Ok(conn) => db::preview_parse(&conn, &text, db::now()),
         Err(_) => qingdaiban_core::parser::parse(&text, db::now()),
     }
+}
+
+/// 详情页「一句话改时间」用：只解析用户明确写出的日期/钟点，
+/// 不补默认钟点，避免只输入「明天」时把原有时间也改成 14:00。
+#[tauri::command]
+fn parse_schedule(text: String) -> Parsed {
+    qingdaiban_core::parser::parse(&text, db::now())
 }
 
 #[tauri::command]
@@ -653,7 +892,12 @@ fn build_tray(app: &tauri::App) -> tauri::Result<()> {
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
+        // 只能开一个实例；再次双击时把已经在跑的主窗叫出来
+        .plugin(tauri_plugin_single_instance::init(|app, _argv, _cwd| {
+            show_main(app);
+        }))
         .setup(|app| {
+            let launched_at_login = launched_at_login();
             let path = resolve_db_path();
             let conn = db::open(&path.to_string_lossy())
                 .map_err(|e| format!("打不开数据库 {}: {e}", path.display()))?;
@@ -682,6 +926,11 @@ pub fn run() {
 
             // 关窗不退出，缩到托盘；提醒照常弹
             if let Some(main) = app.get_webview_window("main") {
+                // 配置里主窗默认隐藏：正常双击才显示；开机自启只留托盘
+                if !launched_at_login {
+                    let _ = main.show();
+                    let _ = main.set_focus();
+                }
                 let w = main.clone();
                 main.on_window_event(move |event| {
                     if let tauri::WindowEvent::CloseRequested { api, .. } = event {
@@ -707,6 +956,7 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             bootstrap,
             parse_preview,
+            parse_schedule,
             add_task,
             update_task,
             toggle_task,
@@ -714,6 +964,10 @@ pub fn run() {
             snooze_task,
             reschedule_task,
             save_settings,
+            get_autostart,
+            set_autostart,
+            open_data_dir,
+            backup_database,
             pending_reminders,
             layout_reminder,
             hide_reminder,

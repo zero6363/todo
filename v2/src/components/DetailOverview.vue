@@ -41,6 +41,7 @@ const stamp = computed(() => {
 })
 
 const first = computed(() => visibleTasks.value[0] ?? null)
+const searching = computed(() => !!state.searchQuery.trim())
 
 const next = computed(() => {
   const key = (t: Task) => `${t.dueDate ?? '9999-99-99'} ${t.dueTime ?? '99:99'}`
@@ -54,6 +55,9 @@ function when(t: Task) {
 }
 
 const lead = computed(() => {
+  if (searching.value) {
+    return visibleTasks.value.length ? `当前视图找到 ${visibleTasks.value.length} 条` : '当前视图没有匹配的任务'
+  }
   if (props.kind === 'done') {
     return doneToday.value > 0 ? `今天完成了 ${doneToday.value} 件` : '还没有完成的任务'
   }
@@ -63,6 +67,7 @@ const lead = computed(() => {
 })
 
 const sub = computed(() => {
+  if (searching.value) return '下方数字是全局今天统计；清空搜索可回到完整概览。'
   if (props.kind === 'done') return '完成任务后会归档到这里，点左侧记录可以取消完成。'
   if (todayOpen.value > 0) return '先做最近到点的那条，详情在右侧直接改。'
   if (open.value.length > 0) return `全部清单里还有 ${open.value.length} 件没完成。`

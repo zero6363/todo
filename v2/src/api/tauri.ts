@@ -7,6 +7,7 @@ export const isTauri = typeof window !== 'undefined' && '__TAURI_INTERNALS__' in
 export const tauriApi = {
   bootstrap: () => invoke<Bootstrap>('bootstrap'),
   parsePreview: (text: string) => invoke<Parsed>('parse_preview', { text }),
+  parseSchedule: (text: string) => invoke<Parsed>('parse_schedule', { text }),
   addTask: (text: string, timing?: TaskTiming) =>
     invoke<number>('add_task', {
       text,
@@ -20,6 +21,10 @@ export const tauriApi = {
   rescheduleTask: (id: number, date: string | null, time: string | null) =>
     invoke<void>('reschedule_task', { id, date, time }),
   saveSettings: (settings: Settings) => invoke<void>('save_settings', { settings }),
+  getAutostart: () => invoke<boolean>('get_autostart'),
+  setAutostart: (enabled: boolean) => invoke<void>('set_autostart', { enabled }),
+  openDataDir: () => invoke<void>('open_data_dir'),
+  backupDatabase: () => invoke<string>('backup_database'),
   pendingReminders: () => invoke<Task[]>('pending_reminders'),
   async onReminder(cb: (list: Task[]) => void): Promise<UnlistenFn> {
     return listen<Task[]>('reminder', (e) => cb(e.payload))

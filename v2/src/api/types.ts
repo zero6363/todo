@@ -37,6 +37,8 @@ export interface Settings {
   defaultClock: string
   morningClock: string
   accent: string
+  /** 启动时先打开的视图：all / today */
+  startView: 'all' | 'today'
 }
 
 export interface Bootstrap {

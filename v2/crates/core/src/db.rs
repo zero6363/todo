@@ -78,6 +78,7 @@ pub fn open(path: &str) -> rusqlite::Result<Connection> {
 
 pub fn init(conn: &Connection) -> rusqlite::Result<()> {
     conn.execute_batch(SCHEMA)?;
+    ensure_task_columns(conn)?;
     let n: i64 = conn.query_row("SELECT COUNT(*) FROM lists", [], |r| r.get(0))?;
     if n == 0 {
         conn.execute(
@@ -86,6 +87,32 @@ pub fn init(conn: &Connection) -> rusqlite::Result<()> {
         )?;
     }
     let _ = conn.pragma_update(None, "user_version", 2);
+    Ok(())
+}
+
+/// v1 早期版本的库可能没有后加的列；先补列，后面的 SELECT 才不会整库读不出来。
+fn ensure_task_columns(conn: &Connection) -> rusqlite::Result<()> {
+    let mut stmt = conn.prepare("PRAGMA table_info(tasks)")?;
+    let columns: Vec<String> = stmt
+        .query_map([], |r| r.get::<_, String>(1))?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    let has = |name: &str| columns.iter().any(|c| c == name);
+
+    if !has("nag_at") {
+        conn.execute("ALTER TABLE tasks ADD COLUMN nag_at TEXT", [])?;
+    }
+    if !has("repeat_rule") {
+        conn.execute("ALTER TABLE tasks ADD COLUMN repeat_rule TEXT", [])?;
+    }
+    if !has("defer_count") {
+        conn.execute(
+            "ALTER TABLE tasks ADD COLUMN defer_count INTEGER NOT NULL DEFAULT 0",
+            [],
+        )?;
+    }
+    if !has("orig_due_date") {
+        conn.execute("ALTER TABLE tasks ADD COLUMN orig_due_date TEXT", [])?;
+    }
     Ok(())
 }
 
@@ -189,6 +216,11 @@ pub fn get_settings(conn: &Connection) -> Settings {
                         s.accent = v
                     }
                 }
+                "start_view" => {
+                    if matches!(v.as_str(), "all" | "today") {
+                        s.start_view = v
+                    }
+                }
                 _ => {}
             }
         }
@@ -205,6 +237,7 @@ pub fn save_settings(conn: &Connection, s: &Settings) -> rusqlite::Result<()> {
         ("default_clock", s.default_clock.clone()),
         ("morning_clock", s.morning_clock.clone()),
         ("accent", s.accent.clone()),
+        ("start_view", s.start_view.clone()),
     ];
     for (k, v) in items {
         conn.execute(
@@ -649,6 +682,53 @@ mod tests {
     }
 
     #[test]
+    fn upgrades_v1_database_missing_later_columns() {
+        let conn = Connection::open_in_memory().unwrap();
+        // 模拟 v1 早期的 tasks 表：没有 nag_at / repeat_rule / defer_count / orig_due_date
+        conn.execute_batch(
+            r#"
+            CREATE TABLE lists (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                name TEXT NOT NULL,
+                color TEXT NOT NULL DEFAULT '#3A6FF7',
+                sort_order INTEGER NOT NULL DEFAULT 0,
+                created_at TEXT NOT NULL
+            );
+            CREATE TABLE tasks (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                list_id INTEGER,
+                title TEXT NOT NULL,
+                notes TEXT NOT NULL DEFAULT '',
+                due_date TEXT,
+                due_time TEXT,
+                remind_offset INTEGER,
+                remind_at TEXT,
+                reminded INTEGER NOT NULL DEFAULT 0,
+                priority INTEGER NOT NULL DEFAULT 0,
+                completed INTEGER NOT NULL DEFAULT 0,
+                completed_at TEXT,
+                created_at TEXT NOT NULL,
+                updated_at TEXT NOT NULL
+            );
+            CREATE TABLE settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+            INSERT INTO lists (name, color, sort_order, created_at)
+                VALUES ('收集箱', '#6B7D7C', 0, '2026-12-01 09:00:00');
+            INSERT INTO tasks (list_id, title, created_at, updated_at)
+                VALUES (1, '老数据库里的任务', '2026-12-01 09:00:00', '2026-12-01 09:00:00');
+            "#,
+        )
+        .unwrap();
+
+        init(&conn).unwrap();
+        let rows = tasks(&conn).unwrap();
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].title, "老数据库里的任务");
+        assert_eq!(rows[0].defer_count, 0);
+        assert!(rows[0].nag_at.is_none());
+        assert!(rows[0].repeat_rule.is_none());
+    }
+
+    #[test]
     fn create_parses_and_sets_remind() {
         let conn = mem();
         let now = NaiveDateTime::parse_from_str("2026-12-03 09:00", "%Y-%m-%d %H:%M").unwrap();
@@ -836,11 +916,13 @@ mod tests {
         s.accent = "ink".into();
         s.morning_clock = "07:30".into();
         s.snooze_set = vec![5, 15, 45];
+        s.start_view = "today".into();
         save_settings(&conn, &s).unwrap();
         let back = get_settings(&conn);
         assert_eq!(back.accent, "ink");
         assert_eq!(back.morning_clock, "07:30");
         assert_eq!(back.snooze_set, vec![5, 15, 45]);
+        assert_eq!(back.start_view, "today");
     }
 
     #[test]

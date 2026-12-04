@@ -44,6 +44,16 @@ function resetTiming() {
   timingOpen.value = false
 }
 
+function dateChip(s: string | null) {
+  if (!s) return ''
+  const base = humanDate(s, new Date(state.nowTs))
+  if (['今天', '明天', '后天'].includes(base)) {
+    const d = new Date(`${s}T00:00:00`)
+    return `${base} · ${d.getMonth() + 1}月${d.getDate()}日`
+  }
+  return base
+}
+
 function onEsc(e: KeyboardEvent) {
   if (!timingOpen.value) return
   e.stopPropagation()
@@ -89,7 +99,7 @@ async function submit() {
       <NInput
         v-model:value="text"
         :bordered="false"
-        placeholder="写点什么，例如「明天下午三点 评审 !!」"
+        placeholder="写点什么，例如 明天 评审"
         class="input"
         :input-props="{ spellcheck: false }"
         @keydown.enter="submit"
@@ -130,7 +140,7 @@ async function submit() {
         @update:formatted-value="(v: any) => (manualTime = v)"
       />
       <button v-if="hasManual" class="reset" @click="resetTiming">跟随文字</button>
-      <span v-else class="thint">选好后优先于文字</span>
+      <span v-else class="thint">优先于文字</span>
     </div>
 
     <div v-if="preview && text.trim()" class="chips">
@@ -142,7 +152,7 @@ async function submit() {
         title="点这里手动改日期"
         @click="timingOpen = true"
       >
-        {{ humanDate(effectiveDate, new Date(state.nowTs)) }}
+        {{ dateChip(effectiveDate) }}
       </button>
       <button
         v-if="effectiveTime"

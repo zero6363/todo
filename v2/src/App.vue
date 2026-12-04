@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, watch, watchEffect } from 'vue'
-import { NConfigProvider, dateZhCN, zhCN } from 'naive-ui'
+import { NConfigProvider, NInput, dateZhCN, zhCN } from 'naive-ui'
 import { listen, type UnlistenFn } from '@tauri-apps/api/event'
 import TitleBar from '@/components/TitleBar.vue'
 import SideRail from '@/components/SideRail.vue'
@@ -16,6 +16,7 @@ import {
   counts,
   currentTitle,
   dismissReminder,
+  dismissUndo,
   enqueueReminders,
   load,
   removeTask,
@@ -26,9 +27,11 @@ import {
   startClock,
   state,
   toggleTask,
+  undoComplete,
   visibleTasks
 } from '@/stores/app'
 import { ymd } from '@/lib/date'
+import { installWindowSizeMemory } from '@/lib/windowSize'
 
 const accent = computed<AccentKey>(() => {
   const k = state.settings.accent as AccentKey
@@ -44,9 +47,11 @@ watchEffect(() => {
 
 const now = computed(() => new Date(state.nowTs))
 const top = computed(() => state.reminders[0] ?? null)
+const searching = computed(() => !!state.searchQuery.trim())
 
 const subtitle = computed(() => {
   const list = visibleTasks.value
+  if (searching.value) return `当前视图找到 ${list.length} 条`
   if (state.filter.kind === 'done') return `${list.length} 条已完成`
   const late = list.filter((t) => {
     if (!t.dueDate) return false
@@ -54,6 +59,16 @@ const subtitle = computed(() => {
   }).length
   return late > 0 ? `${list.length} 项未完成 · ${late} 项已逾期` : `${list.length} 项未完成`
 })
+
+// 搜索时详情跟着结果走，避免左边只剩两条、右边还停在一条看不见的任务上
+watch(
+  () => state.searchQuery,
+  () => {
+    if (!searching.value) return
+    const list = visibleTasks.value
+    if (!list.some((t) => t.id === state.selectedId)) state.selectedId = list[0]?.id ?? null
+  }
+)
 
 const stamp = computed(() => {
   const d = now.value
@@ -63,7 +78,33 @@ const stamp = computed(() => {
 
 let unlisten: (() => void) | null = null
 let unlistenChanged: UnlistenFn | null = null
+let disposeWindowSize: (() => void) | null = null
+let trayHintTimer: number | undefined
 const quickAdd = ref<{ focus: () => void; closeTiming: () => void } | null>(null)
+const trayHint = ref(false)
+
+const TRAY_HINT_KEY = 'lighttodo.trayHintSeen.v1'
+
+function dismissTrayHint() {
+  trayHint.value = false
+  if (trayHintTimer) window.clearTimeout(trayHintTimer)
+  trayHintTimer = undefined
+}
+
+function maybeShowTrayHint() {
+  if (!isTauri) return
+  try {
+    if (localStorage.getItem(TRAY_HINT_KEY)) return
+    localStorage.setItem(TRAY_HINT_KEY, '1')
+    trayHint.value = true
+    trayHintTimer = window.setTimeout(() => {
+      trayHint.value = false
+      trayHintTimer = undefined
+    }, 12000)
+  } catch {
+    /* 隐私模式写不了 localStorage 时就不提示 */
+  }
+}
 
 watch(
   () => state.settingsOpen,
@@ -73,8 +114,22 @@ watch(
 )
 
 function focusAdd() {
-  if (state.filter.kind === 'done') state.filter = { kind: 'today' }
+  if (state.filter.kind === 'done') state.filter = { kind: 'all' }
   quickAdd.value?.focus()
+}
+
+function focusSearch() {
+  document.querySelector<HTMLInputElement>('.page .search input')?.focus()
+}
+
+function selectFirstMatch() {
+  const first = visibleTasks.value[0]
+  if (first) select(first.id)
+}
+
+function clearSearch(e: KeyboardEvent) {
+  e.stopPropagation()
+  state.searchQuery = ''
 }
 
 function isTyping(el: EventTarget | null) {
@@ -83,9 +138,29 @@ function isTyping(el: EventTarget | null) {
 }
 
 function onKey(e: KeyboardEvent) {
+  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'f') {
+    e.preventDefault()
+    focusSearch()
+    return
+  }
   if (e.key === 'Escape') {
-    if (state.settingsOpen) state.settingsOpen = false
-    else select(null)
+    if (state.settingsOpen) {
+      state.settingsOpen = false
+      return
+    }
+    const el = e.target as HTMLElement | null
+    // 正在编辑标题/备注/一句话改时间时，Esc 只交还给输入框，不关闭详情。
+    if (isTyping(el)) {
+      if (el?.tagName === 'INPUT' && el.closest('.search')) state.searchQuery = ''
+      return
+    }
+    // 下拉、日期面板、删除确认等浮层打开时，先让浮层自己处理，不越过它关详情。
+    if (document.querySelector('.n-popover, .n-base-select-menu')) return
+    if (state.searchQuery) {
+      state.searchQuery = ''
+      return
+    }
+    select(null)
     return
   }
   if (
@@ -104,8 +179,10 @@ function onKey(e: KeyboardEvent) {
 onMounted(async () => {
   document.addEventListener('keydown', onKey)
   if (isTauri) document.addEventListener('contextmenu', (e) => e.preventDefault())
+  disposeWindowSize = await installWindowSizeMemory()
   startClock()
   await load()
+  maybeShowTrayHint()
 
   if (isTauri) {
     // 提醒卡片住在独立的置顶小窗里；主窗口只负责列表，收到变更就刷新
@@ -141,6 +218,8 @@ onMounted(async () => {
 
 onBeforeUnmount(() => {
   document.removeEventListener('keydown', onKey)
+  disposeWindowSize?.()
+  if (trayHintTimer) window.clearTimeout(trayHintTimer)
   unlisten?.()
   unlistenChanged?.()
 })
@@ -162,7 +241,26 @@ const todayTip = computed(() => `今天 ${counts.value.today} 件 · ${ymd(now.v
               <h1>{{ currentTitle }}</h1>
               <p class="sub">{{ subtitle }}</p>
             </div>
-            <div class="stamp num" :title="todayTip">{{ stamp }}</div>
+            <div class="tools">
+              <NInput
+                v-model:value="state.searchQuery"
+                class="search"
+                size="small"
+                clearable
+                placeholder="搜索任务"
+                title="搜索标题、备注或清单（Ctrl+F）"
+                @keydown.enter="selectFirstMatch"
+                @keydown.esc.stop="clearSearch"
+              >
+                <template #prefix>
+                  <svg class="search-ico" viewBox="0 0 16 16" aria-hidden="true">
+                    <circle cx="7" cy="7" r="4.3" fill="none" stroke="currentColor" stroke-width="1.2" />
+                    <path d="M10.2 10.2L13.6 13.6" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" />
+                  </svg>
+                </template>
+              </NInput>
+              <div class="stamp num" :title="todayTip">{{ stamp }}</div>
+            </div>
           </header>
 
           <div class="qa-wrap">
@@ -191,7 +289,7 @@ const todayTip = computed(() => `今天 ${counts.value.today} 件 · ${ymd(now.v
               @toggle="(id, done) => toggleTask(id, done)"
             >
               <template #empty>
-                <EmptyState :kind="state.filter.kind" />
+                <EmptyState :kind="state.filter.kind" :query="state.searchQuery" />
               </template>
             </TaskList>
           </div>
@@ -220,6 +318,18 @@ const todayTip = computed(() => `今天 ${counts.value.today} 件 · ${ymd(now.v
       />
 
       <SettingsDialog v-model:show="state.settingsOpen" />
+
+      <div v-if="trayHint" class="tray-tip" role="status">
+        <span class="tray-ico" aria-hidden="true">▣</span>
+        <span class="tray-start"><b>关闭窗口不会退出</b>，轻待办会收进托盘继续提醒。</span>
+        <button class="tray-ok" @click="dismissTrayHint">知道了</button>
+      </div>
+
+      <div v-if="state.undo" class="undo-toast" role="status">
+        <span class="undo-text">已完成「{{ state.undo.title }}」</span>
+        <button class="undo-btn" @click="undoComplete">撤销</button>
+        <button class="undo-x" title="关闭提示" @click="dismissUndo">×</button>
+      </div>
     </div>
   </NConfigProvider>
 </template>
@@ -255,7 +365,12 @@ const todayTip = computed(() => `今天 ${counts.value.today} 件 · ${ymd(now.v
   display: flex;
   align-items: flex-end;
   justify-content: space-between;
+  gap: 16px;
   padding: 20px 22px 14px;
+}
+.pt {
+  flex: 1 1 auto;
+  min-width: 0;
 }
 h1 {
   margin: 0;
@@ -263,10 +378,28 @@ h1 {
   line-height: 1.15;
   font-weight: 600;
   letter-spacing: -0.012em;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 .sub {
   margin: 5px 0 0;
   font-size: 12px;
+  color: var(--ink-3);
+}
+.tools {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex: 0 0 auto;
+}
+.search {
+  width: 190px;
+  --n-height: 30px !important;
+}
+.search-ico {
+  width: 14px;
+  height: 14px;
   color: var(--ink-3);
 }
 .stamp {
@@ -327,5 +460,129 @@ h1 {
   width: 24%;
   border-radius: 3px;
   background: var(--hair);
+}
+
+.undo-toast {
+  position: fixed;
+  left: 50%;
+  bottom: 18px;
+  z-index: 70;
+  transform: translateX(-50%);
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  max-width: min(460px, calc(100vw - 40px));
+  padding: 8px 10px 8px 12px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--bg);
+  box-shadow: var(--shadow-float);
+  color: var(--ink-1);
+  font-size: 12px;
+}
+.undo-text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.undo-btn {
+  flex: 0 0 auto;
+  height: 24px;
+  padding: 0 9px;
+  border: 0;
+  border-radius: 5px;
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-size: 12px;
+  cursor: default;
+}
+.undo-btn:hover {
+  background: var(--accent);
+  color: var(--accent-ink);
+}
+.undo-x {
+  flex: 0 0 auto;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--ink-3);
+  font-size: 15px;
+  line-height: 1;
+  cursor: default;
+}
+.undo-x:hover {
+  background: var(--hover);
+  color: var(--ink-1);
+}
+.tray-tip {
+  position: fixed;
+  left: 18px;
+  bottom: 64px;
+  z-index: 70;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  max-width: min(430px, calc(100vw - 36px));
+  padding: 8px 9px 8px 11px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--bg);
+  box-shadow: var(--shadow-float);
+  color: var(--ink-2);
+  font-size: 12px;
+  line-height: 1.4;
+}
+.tray-ico {
+  flex: 0 0 auto;
+  color: var(--accent);
+  font-size: 14px;
+}
+.tray-start {
+  min-width: 0;
+}
+.tray-start b {
+  color: var(--ink-1);
+  font-weight: 600;
+}
+.tray-ok {
+  flex: 0 0 auto;
+  height: 24px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: 5px;
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-size: 12px;
+  cursor: default;
+}
+.tray-ok:hover {
+  background: var(--accent);
+  color: var(--accent-ink);
+}
+
+@media (max-width: 1120px) {
+  .page {
+    gap: 10px;
+    padding: 18px 18px 12px;
+  }
+  h1 {
+    font-size: 25px;
+  }
+  .search {
+    width: 150px;
+  }
+  .stamp {
+    font-size: 11px;
+  }
+}
+
+@media (max-width: 1080px) {
+  .stamp {
+    display: none;
+  }
 }
 </style>

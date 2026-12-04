@@ -2,6 +2,7 @@
 import { ref, watch } from 'vue'
 import { NInputNumber, NSelect, NSwitch, NTimePicker } from 'naive-ui'
 import AppDialog from '@/components/AppDialog.vue'
+import { api } from '@/api'
 import { saveSettings, state } from '@/stores/app'
 import { ACCENTS, type AccentKey } from '@/theme/theme'
 
@@ -16,12 +17,18 @@ const morningClock = ref('08:00')
 const snooze = ref<Array<number | null>>([10, 30, 60])
 const accent = ref<AccentKey>('teal')
 const initialAccent = ref<AccentKey>('teal')
+const startView = ref<'all' | 'today'>('all')
 const committed = ref(false)
 const saving = ref(false)
+const autostart = ref(false)
+const autostartError = ref('')
+const saveError = ref('')
+const backupMsg = ref('')
+const backingUp = ref(false)
 
 watch(
   () => props.show,
-  (v) => {
+  async (v) => {
     if (!v) return
     defaultRemind.value = state.settings.defaultRemind
     nagOn.value = state.settings.nagOn
@@ -30,9 +37,19 @@ watch(
     morningClock.value = state.settings.morningClock || '08:00'
     accent.value = (state.settings.accent as AccentKey) || 'teal'
     initialAccent.value = accent.value
+    startView.value = state.settings.startView === 'today' ? 'today' : 'all'
     committed.value = false
+    autostartError.value = ''
+    saveError.value = ''
+    backupMsg.value = ''
     const base = [...state.settings.snoozeSet]
     snooze.value = [base[0] ?? 10, base[1] ?? 30, base[2] ?? 60]
+    try {
+      autostart.value = await api.getAutostart()
+    } catch (e) {
+      autostart.value = false
+      autostartError.value = `读取开机自启状态失败：${String(e)}`
+    }
   }
 )
 
@@ -52,6 +69,11 @@ const nagOptions = [
   { label: '每 1 小时', value: 60 }
 ]
 
+const startOptions = [
+  { label: '全部', value: 'all' },
+  { label: '今天', value: 'today' }
+]
+
 /** 点一下即时生效，取消时回滚 */
 function applyAccent(k: AccentKey) {
   accent.value = k
@@ -66,9 +88,40 @@ function close(v: boolean) {
   emit('update:show', v)
 }
 
+async function openDataDir() {
+  backupMsg.value = ''
+  try {
+    await api.openDataDir()
+  } catch (e) {
+    backupMsg.value = `打开数据目录失败：${String(e)}`
+  }
+}
+
+async function backupDatabase() {
+  backingUp.value = true
+  backupMsg.value = ''
+  try {
+    const path = await api.backupDatabase()
+    backupMsg.value = `已备份到 ${path}`
+  } catch (e) {
+    backupMsg.value = `备份失败：${String(e)}`
+  } finally {
+    backingUp.value = false
+  }
+}
+
 async function save() {
   saving.value = true
+  autostartError.value = ''
+  saveError.value = ''
   try {
+    // 先把注册表改到位，失败就不关窗，避免界面显示已开启但实际没生效
+    try {
+      await api.setAutostart(autostart.value)
+    } catch (e) {
+      autostartError.value = String(e)
+      return
+    }
     await saveSettings({
       ...state.settings,
       defaultRemind: defaultRemind.value,
@@ -77,10 +130,13 @@ async function save() {
       defaultClock: defaultClock.value,
       morningClock: morningClock.value,
       accent: accent.value,
+      startView: startView.value,
       snoozeSet: snooze.value.map((v, i) => (v && v > 0 ? Math.round(v) : [10, 30, 60][i]))
     })
     committed.value = true
     emit('update:show', false)
+  } catch (e) {
+    saveError.value = `保存失败：${String(e)}`
   } finally {
     saving.value = false
   }
@@ -157,12 +213,42 @@ async function save() {
     </div>
 
     <div class="sect">
+      <div class="sect-h">启动</div>
+      <div class="line">
+        <span class="lab">启动时先看</span>
+        <NSelect v-model:value="startView" :options="startOptions" size="small" class="ctl" />
+      </div>
+      <p class="tip">选“今天”更聚焦当天；选“全部”能先看到所有没完成的任务。</p>
+      <div class="line">
+        <span class="lab">开机自动启动</span>
+        <div class="ctl right">
+          <NSwitch v-model:value="autostart" size="small" />
+        </div>
+      </div>
+      <p class="tip">登录 Windows 后自动启动，启动后收进托盘；提醒仍会照常弹出。</p>
+      <p v-if="autostartError" class="err">{{ autostartError }}</p>
+    </div>
+
+    <div class="sect">
       <div class="sect-h">数据</div>
       <div class="line">
         <span class="lab">数据库</span>
         <span class="path">{{ state.dbPath || '—' }}</span>
       </div>
+      <div class="line">
+        <span class="lab"></span>
+        <div class="ctl data-actions">
+          <button class="btn ghost" @click="openDataDir">打开数据目录</button>
+          <button class="btn ghost" :disabled="backingUp" @click="backupDatabase">
+            {{ backingUp ? '备份中…' : '备份数据库' }}
+          </button>
+        </div>
+      </div>
+      <p v-if="backupMsg" class="tip backup-msg">{{ backupMsg }}</p>
+      <p class="tip">备份会在数据库旁的 backups 文件夹生成一份带时间戳的快照，不改动正在使用的数据。</p>
     </div>
+
+    <p v-if="saveError" class="err save-err">{{ saveError }}</p>
 
     <template #footer>
       <button class="btn ghost" @click="close(false)">取消</button>
@@ -225,13 +311,35 @@ async function save() {
   line-height: 1.5;
   padding-left: 162px;
 }
+.err {
+  margin: 4px 0 0;
+  font-size: 11.5px;
+  color: var(--down);
+  line-height: 1.5;
+  padding-left: 162px;
+}
+.save-err {
+  padding-left: 0;
+}
 .path {
+  flex: 1;
+  min-width: 0;
   font-family: var(--font-num);
   font-size: 11px;
   color: var(--ink-3);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+.data-actions {
+  display: flex;
+  gap: 8px;
+  justify-content: flex-start;
+}
+.backup-msg {
+  color: var(--ink-2);
+  white-space: normal;
+  word-break: break-all;
 }
 .swatches {
   display: flex;
@@ -292,6 +400,10 @@ async function save() {
   background: var(--accent-hover);
 }
 .btn.primary:disabled {
+  opacity: 0.6;
+}
+.btn:disabled {
+  cursor: default;
   opacity: 0.6;
 }
 </style>

@@ -1,6 +1,6 @@
 # 轻待办
 
-> **2026-12：轻待办 v2.0.0 已发布。** 新版用 Tauri 2 + Rust + Vue 3 重写，Windows 安装包见
+> **2026-12：轻待办 v2.2.0 已发布。** 新版用 Tauri 2 + Rust + Vue 3 重写，Windows 安装包见
 > [Releases](https://github.com/zero6363/todo/releases/latest)，源码与详细说明在 [`v2/`](v2/README.md)。
 > 下面保留的是 v1（PySide6）的历史说明。
 
@@ -8,8 +8,8 @@ Windows 上用的轻量待办清单，PySide6 + qfluentwidgets 写的 Fluent 风
 
 ## 下载
 
-v2.0.0 安装包、以及 v1 的单文件 exe，都放在 Releases：<https://github.com/zero6363/todo/releases>
-（v2 下载 `LightTodo_2.0.0_x64-setup.exe`；v1.5.0 下载 `qing-daiban-v1.5.0.exe`，双击即用）。
+v2.2.0 安装包、以及 v1 的单文件 exe，都放在 Releases：<https://github.com/zero6363/todo/releases>
+（v2 下载 `LightTodo_2.2.0_x64-setup.exe`；v1.5.0 下载 `qing-daiban-v1.5.0.exe`，双击即用）。
 
 ## 功能
 

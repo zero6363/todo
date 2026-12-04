@@ -19,7 +19,8 @@ const DEFAULT: Settings = {
   defaultRemind: 15,
   defaultClock: '14:00',
   morningClock: '08:00',
-  accent: 'teal'
+  accent: 'teal',
+  startView: 'all'
 }
 
 const settings = ref<Settings>({ ...DEFAULT })

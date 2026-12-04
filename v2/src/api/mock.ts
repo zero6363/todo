@@ -21,7 +21,8 @@ let settings: Settings = {
   defaultRemind: 15,
   defaultClock: '14:00',
   morningClock: '08:00',
-  accent: 'teal'
+  accent: 'teal',
+  startView: 'all'
 }
 
 function mk(p: Partial<Task>): Task {
@@ -121,7 +122,7 @@ function num(s: string | undefined): number | null {
   return s.length === 1 ? CN[s] ?? null : null
 }
 
-export function mockParse(text: string): Parsed {
+export function mockParse(text: string, settle = true): Parsed {
   let rest = text.trim()
   const out: Parsed = {
     title: rest, dueDate: null, dueTime: null, priority: 0,
@@ -206,7 +207,7 @@ export function mockParse(text: string): Parsed {
   out.title = rest.replace(/^[\s，,、;；:：-]+|[\s，,、;；:：-]+$/g, '') || text.trim()
   out.matched = [out.dueDate, out.dueTime].filter(Boolean).join(' ')
   out.summary = out.matched
-  return settleClock(out)
+  return settle ? settleClock(out) : out
 }
 
 /* ── 同签名 API ───────────────────────────────────────── */
@@ -220,6 +221,10 @@ export const mockApi = {
   async parsePreview(text: string): Promise<Parsed> {
     await wait(10)
     return mockParse(text)
+  },
+  async parseSchedule(text: string): Promise<Parsed> {
+    await wait(10)
+    return mockParse(text, false)
   },
   async addTask(text: string, timing?: TaskTiming): Promise<number> {
     await wait()
@@ -298,6 +303,20 @@ export const mockApi = {
     await wait()
     settings = { ...s, snoozeSet: [...s.snoozeSet] }
     tasks.forEach((t) => Object.assign(t, withRemind(t)))
+  },
+  async getAutostart(): Promise<boolean> {
+    await wait(10)
+    return false
+  },
+  async setAutostart(_enabled: boolean): Promise<void> {
+    await wait(10)
+  },
+  async openDataDir(): Promise<void> {
+    await wait(10)
+  },
+  async backupDatabase(): Promise<string> {
+    await wait(30)
+    return '（浏览器预览 · 未连接 SQLite，无法备份）'
   },
   async pendingReminders(): Promise<Task[]> {
     await wait()
