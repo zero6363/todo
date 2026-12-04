@@ -4,7 +4,7 @@ import { counts, selectFirstVisible, state, type Filter } from '@/stores/app'
 import type { TaskList } from '@/api/types'
 import ListEditorDialog from './ListEditorDialog.vue'
 
-defineEmits<{ (e: 'settings'): void }>()
+defineEmits<{ (e: 'settings'): void; (e: 'help'): void }>()
 
 const f = computed(() => state.filter)
 const editorOpen = ref(false)
@@ -108,6 +108,10 @@ function onSaved(id: number) {
             <circle cx="7" cy="11.5" r="1.25" fill="var(--panel-2)" stroke="currentColor" stroke-width="1.05" />
           </svg>
           <span class="label">设置</span>
+        </button>
+        <button class="nav subtle" title="快捷键（?）" @click="$emit('help')">
+          <span class="help-q">?</span>
+          <span class="label">快捷键</span>
         </button>
       </div>
     </div>
@@ -244,6 +248,18 @@ function onSaved(id: number) {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+.help-q {
+  width: 15px;
+  height: 15px;
+  flex: 0 0 15px;
+  display: grid;
+  place-items: center;
+  border: 1px solid var(--hair-2);
+  border-radius: 50%;
+  color: var(--ink-3);
+  font-size: 10px;
+  line-height: 1;
 }
 .n {
   font-size: 11.5px;

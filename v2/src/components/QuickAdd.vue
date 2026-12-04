@@ -22,6 +22,10 @@ const targetListId = computed(() => (state.filter.kind === 'list' ? state.filter
 const targetListName = computed(
   () => state.lists.find((l) => l.id === targetListId.value)?.name ?? ''
 )
+const placeholder = computed(() => {
+  if (state.filter.kind === 'done') return '写一条，新任务会加到「全部」'
+  return targetListName.value ? `在「${targetListName.value}」里添加，回车落库` : '写点什么，例如 明天 评审'
+})
 
 watch(text, (v) => {
   window.clearTimeout(timer)
@@ -84,10 +88,13 @@ async function submit() {
     const timing = hasManual.value
       ? { dueDate: effectiveDate.value, dueTime: effectiveTime.value }
       : undefined
+    const fromDone = state.filter.kind === 'done'
     await addTask(clean, timing, targetListId.value)
     text.value = ''
     preview.value = null
     resetTiming()
+    // 已完成页保留快速添加；提交后切回全部，让新任务立刻可见。
+    if (fromDone && state.filter.kind === 'done') state.filter = { kind: 'all' }
   } finally {
     busy.value = false
   }
@@ -103,9 +110,7 @@ async function submit() {
       <NInput
         v-model:value="text"
         :bordered="false"
-        :placeholder="
-          targetListName ? `在「${targetListName}」里添加，回车落库` : '写点什么，例如 明天 评审'
-        "
+        :placeholder="placeholder"
         class="input"
         :input-props="{ spellcheck: false }"
         @keydown.enter="submit"

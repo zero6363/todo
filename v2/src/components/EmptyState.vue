@@ -3,6 +3,9 @@ import { computed } from 'vue'
 import type { FilterKind } from '@/stores/app'
 
 const props = defineProps<{ kind: FilterKind; query?: string; doneCount?: number }>()
+const emit = defineEmits<{ (e: 'add'): void }>()
+
+const canAdd = computed(() => !props.query?.trim() && props.kind !== 'done')
 
 const text = computed(() => {
   const q = props.query?.trim()
@@ -32,6 +35,7 @@ const text = computed(() => {
     </svg>
     <p class="t">{{ text.t }}</p>
     <p class="d">{{ text.d }}</p>
+    <button v-if="canAdd" class="cta" @click="emit('add')">写第一条</button>
   </div>
 </template>
 
@@ -66,5 +70,19 @@ const text = computed(() => {
   text-align: center;
   line-height: 1.55;
   overflow-wrap: anywhere;
+}
+.cta {
+  margin-top: 14px;
+  height: 28px;
+  padding: 0 12px;
+  border: 1px solid var(--accent);
+  border-radius: 6px;
+  background: transparent;
+  color: var(--accent);
+  font-size: 11.5px;
+  cursor: default;
+}
+.cta:hover {
+  background: var(--accent-soft, rgba(74, 70, 201, 0.08));
 }
 </style>

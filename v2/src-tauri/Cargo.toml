@@ -1,6 +1,6 @@
 [package]
 name = "qingdaiban"
-version = "2.3.1"
+version = "2.3.2"
 description = "轻待办 · Windows 本地待办"
 edition = "2021"
 rust-version = "1.77"

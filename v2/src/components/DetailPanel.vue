@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { NButton, NDatePicker, NInput, NInputNumber, NPopconfirm, NSelect, NSwitch, NTimePicker } from 'naive-ui'
 import { api } from '@/api'
 import type { Parsed, Task, TaskPatch } from '@/api/types'
@@ -24,6 +24,8 @@ const savedTitle = ref('')
 const savedNotes = ref('')
 const savedFlash = ref(false)
 let flashTimer: number | undefined
+let titleTimer: number | undefined
+let notesTimer: number | undefined
 
 const naturalText = ref('')
 const naturalPreview = ref<Parsed | null>(null)
@@ -45,7 +47,15 @@ function resetNatural() {
   naturalError.value = ''
 }
 
+function clearDraftTimers() {
+  window.clearTimeout(titleTimer)
+  window.clearTimeout(notesTimer)
+  titleTimer = undefined
+  notesTimer = undefined
+}
+
 function loadFrom(t: Task) {
+  clearDraftTimers()
   editId.value = t.id
   title.value = t.title
   notes.value = t.notes
@@ -54,9 +64,13 @@ function loadFrom(t: Task) {
   resetNatural()
 }
 
-/** 把还没提交的标题/备注写回去（切任务、Ctrl+S、点保存时用） */
+/** 把还没提交的标题/备注写回去（切任务、关闭详情时用） */
 function flush(id: number | null = editId.value) {
   if (!id) return
+  window.clearTimeout(titleTimer)
+  window.clearTimeout(notesTimer)
+  titleTimer = undefined
+  notesTimer = undefined
   const v = title.value.trim()
   if (!v) {
     title.value = savedTitle.value
@@ -90,6 +104,18 @@ watch(
 const task = computed(() => props.task)
 const completed = computed(() => !!task.value?.completed)
 const today = computed(() => ymd(new Date(props.nowTs)))
+
+// 标题和备注也走自动保存：输入停顿后落库，失焦/切任务/关闭详情时立即落库。
+watch(title, (v) => {
+  if (v === savedTitle.value) return
+  window.clearTimeout(titleTimer)
+  titleTimer = window.setTimeout(() => commitTitle(), 600)
+})
+watch(notes, (v) => {
+  if (v === savedNotes.value) return
+  window.clearTimeout(notesTimer)
+  notesTimer = window.setTimeout(() => commitNotes(), 600)
+})
 
 watch(naturalText, (v) => {
   window.clearTimeout(naturalTimer)
@@ -143,7 +169,6 @@ async function applyNatural() {
   if (p.dueTime) next.dueTime = p.dueTime
   patch(next)
   naturalText.value = ''
-  flashSaved()
 }
 
 /** 「下周一」按下一个自然周算，即使今天就是周一，也落在一周后 */
@@ -233,17 +258,23 @@ const priorityOptions = [
 
 const customDays = ref(3)
 const customOpen = ref(false)
-const customVisible = computed(() => customOpen.value || /^interval:\d+:day$/.test(baseRepeat.value))
+const customVisible = computed(() => customOpen.value)
 watch(
   () => props.task?.id,
   () => {
     customOpen.value = false
   }
 )
+function openCustomRepeat() {
+  const m = /^interval:(\d+):day$/.exec(baseRepeat.value)
+  customDays.value = m ? Number(m[1]) : 3
+  customOpen.value = true
+}
 function applyCustomRepeat() {
   if (!task.value) return
   const n = Math.max(1, Math.min(365, Math.round(customDays.value || 1)))
   patch({ id: task.value.id, repeatRule: doneBased.value ? `done:interval:${n}:day` : `interval:${n}:day` })
+  customOpen.value = false
 }
 
 const listOptions = computed(() => state.lists.map((l) => ({ label: l.name, value: l.id })))
@@ -252,7 +283,10 @@ const dueDate = computed(() => task.value?.dueDate ?? null)
 const dueTime = computed(() => task.value?.dueTime ?? null)
 
 function patch(p: Parameters<typeof updateTask>[0]) {
-  if (task.value) void updateTask(p)
+  if (task.value) {
+    void updateTask(p)
+    flashSaved()
+  }
 }
 
 function setDate(v: string | null) {
@@ -265,6 +299,8 @@ function quickDate(offset: number) {
   setDate(addDays(today.value, offset))
 }
 function commitTitle() {
+  window.clearTimeout(titleTimer)
+  titleTimer = undefined
   const id = editId.value
   if (!id) return
   const v = title.value.trim()
@@ -277,7 +313,16 @@ function commitTitle() {
     patch({ id, title: v })
   }
 }
+function onTitleKeydown(e: KeyboardEvent) {
+  if (e.isComposing) return
+  if (e.key === 'Enter') {
+    e.preventDefault()
+    commitTitle()
+  }
+}
 function commitNotes() {
+  window.clearTimeout(notesTimer)
+  notesTimer = undefined
   const id = editId.value
   if (id && notes.value !== savedNotes.value) {
     savedNotes.value = notes.value
@@ -289,25 +334,12 @@ function flashSaved() {
   window.clearTimeout(flashTimer)
   flashTimer = window.setTimeout(() => (savedFlash.value = false), 1600)
 }
-function saveNow() {
-  if (!task.value) return
-  flush()
-  flashSaved()
-}
-function onKey(e: KeyboardEvent) {
-  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') {
-    if (!task.value) return
-    e.preventDefault()
-    saveNow()
-  }
-}
-onMounted(() => window.addEventListener('keydown', onKey, true))
 onBeforeUnmount(() => {
-  window.removeEventListener('keydown', onKey, true)
-  window.clearTimeout(flashTimer)
-  window.clearTimeout(naturalTimer)
   naturalSeq++
   flush()
+  window.clearTimeout(flashTimer)
+  window.clearTimeout(naturalTimer)
+  clearDraftTimers()
 })
 function setRemind(v: string | number) {
   patch({ id: task.value!.id, remindOffset: v === 'none' ? null : Number(v) })
@@ -315,7 +347,7 @@ function setRemind(v: string | number) {
 function setRepeat(v: string) {
   if (!task.value) return
   if (v === 'custom') {
-    customOpen.value = true
+    openCustomRepeat()
     return
   }
   customOpen.value = false
@@ -353,10 +385,13 @@ function setList(v: number) {
         <NInput
           v-model:value="title"
           class="title-input"
+          type="textarea"
+          :autosize="{ minRows: 1, maxRows: 6 }"
+          resize="none"
           :bordered="false"
           placeholder="任务标题"
           @blur="commitTitle"
-          @keydown.enter="commitTitle"
+          @keydown="onTitleKeydown"
         />
 
         <div v-if="!completed" class="smart">
@@ -454,7 +489,7 @@ function setList(v: number) {
               class="fcontrol"
               @update:value="setRemind"
             />
-            <div class="fhint">{{ remindHint }}</div>
+            <div v-if="!completed" class="fhint">{{ remindHint }}</div>
           </div>
         </div>
 
@@ -466,7 +501,7 @@ function setList(v: number) {
               :options="repeatOptions(repeatValue)"
               size="small"
               :disabled="completed"
-              :virtual-scroll="false"
+              placement="top-start"
               :menu-props="{ style: 'max-height: 300px;' }"
               class="fcontrol"
               @update:value="setRepeat"
@@ -480,7 +515,7 @@ function setList(v: number) {
               v-if="!customVisible"
               class="fcustom-link"
               :disabled="completed"
-              @click="customOpen = true"
+              @click="openCustomRepeat"
             >
               自定义间隔
             </button>
@@ -498,7 +533,7 @@ function setList(v: number) {
               <button class="fcustom-btn" :disabled="completed" title="按当前循环模式应用" @click="applyCustomRepeat">
                 应用
               </button>
-              <span class="fcustom-h">自定义间隔</span>
+              <button class="fcustom-cancel" @click="customOpen = false">取消</button>
             </div>
             <div v-if="repeatDoneText" class="fstats" title="每完成一轮循环自动累计">
               <span class="fstats-dot" />
@@ -562,15 +597,13 @@ function setList(v: number) {
       </div>
 
       <div class="foot">
-        <NButton size="small" type="primary" title="标题和备注失焦后自动保存；点此立即保存" @click="saveNow">保存修改</NButton>
-        <NButton size="small" @click="toggleTask(task.id, !task.completed)">
+        <NButton size="small" :type="task.completed ? 'default' : 'primary'" @click="toggleTask(task.id, !task.completed)">
           {{ task.completed ? '取消完成' : '完成' }}
         </NButton>
-        <span class="saved" :class="{ flash: savedFlash }" title="标题和备注失焦后自动保存">
-          {{ savedFlash ? '已保存' : '标题/备注自动保存' }}
+        <span class="saved" :class="{ flash: savedFlash }" title="修改会自动保存">
+          {{ savedFlash ? '已保存' : '修改会自动保存' }}
         </span>
         <span class="spacer" />
-        <span class="kbd" title="也可以按 Ctrl+S">Ctrl+S</span>
         <NPopconfirm
           positive-text="删除"
           negative-text="取消"
@@ -648,15 +681,31 @@ function setList(v: number) {
   padding: 10px 18px 16px;
 }
 .title-input {
-  --n-height: 40px !important;
+  --n-height: auto !important;
   margin: 2px 0 10px -10px;
   width: calc(100% + 20px);
 }
-.title-input :deep(input) {
+.title-input :deep(.n-input-wrapper) {
+  padding-left: 10px;
+  padding-right: 10px;
+}
+.title-input :deep(.n-textarea__textarea-el),
+.title-input :deep(.n-input__textarea-el) {
   font-size: 17px !important;
   font-weight: 600;
   color: var(--ink-1);
-  padding-left: 10px;
+  padding: 8px 0 !important;
+  line-height: 1.4;
+}
+.title-input :deep(.n-input__textarea-mirror) {
+  font-size: 17px !important;
+  font-weight: 600;
+  padding: 8px 0 !important;
+  line-height: 1.4 !important;
+}
+.title-input :deep(.n-input__border),
+.title-input :deep(.n-input__state-border) {
+  display: none;
 }
 .field {
   display: grid;
@@ -749,10 +798,17 @@ function setList(v: number) {
 .fcustom-btn:disabled {
   opacity: 0.45;
 }
-.fcustom-h {
-  margin-left: auto;
+.fcustom-cancel {
+  height: 22px;
+  padding: 0 4px;
+  border: 0;
+  background: transparent;
+  color: var(--ink-3);
   font-size: 10.5px;
-  opacity: 0.8;
+  cursor: default;
+}
+.fcustom-cancel:hover {
+  color: var(--ink-1);
 }
 .fhint {
   font-size: 11px;
@@ -925,13 +981,5 @@ function setList(v: number) {
 }
 .saved.flash {
   color: var(--ok);
-}
-.kbd {
-  font-size: 10.5px;
-  color: var(--ink-3);
-  border: 1px solid var(--hair-2);
-  border-radius: 4px;
-  padding: 1px 5px;
-  letter-spacing: 0.02em;
 }
 </style>

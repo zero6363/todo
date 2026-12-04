@@ -56,6 +56,8 @@ watchEffect(() => {
 const now = computed(() => new Date(state.nowTs))
 const top = computed(() => state.reminders[0] ?? null)
 const searching = computed(() => !!state.searchQuery.trim())
+// 首屏数据还没回来时先铺骨架，避免侧栏/页头/概览先亮出“0 条”的假空态。
+const booting = computed(() => state.loading && state.tasks.length === 0)
 
 const subtitle = computed(() => {
   const list = visibleTasks.value
@@ -80,7 +82,11 @@ const subtitle = computed(() => {
 watch(
   () => state.searchQuery,
   () => {
-    if (!searching.value) return
+    if (!searching.value) {
+      // 清空关键词后「全部」范围不再有意义，避免下次搜索意外跨清单。
+      if (state.searchAll) state.searchAll = false
+      return
+    }
     const list = visibleTasks.value
     if (!list.some((t) => t.id === state.selectedId)) state.selectedId = list[0]?.id ?? null
   }
@@ -281,8 +287,36 @@ const todayTip = computed(
     <div class="app">
       <TitleBar />
 
-      <div class="main">
-        <SideRail @settings="state.settingsOpen = true" />
+      <div v-if="booting" class="boot" aria-busy="true" aria-label="正在载入任务">
+        <div class="boot-rail">
+          <div class="boot-line w60" />
+          <div class="boot-line w92" />
+          <div class="boot-line w72" />
+          <div class="boot-line w88" />
+          <div class="boot-line w64" />
+        </div>
+        <div class="boot-content">
+          <div class="boot-head">
+            <div class="boot-line w24 tall" />
+            <div class="boot-line w34" />
+          </div>
+          <div class="boot-card" />
+          <div class="boot-line w46" />
+          <div class="boot-line w94" />
+          <div class="boot-line w86" />
+          <div class="boot-line w90" />
+          <div class="boot-line w78" />
+        </div>
+        <div class="boot-detail">
+          <div class="boot-line w42 tall" />
+          <div class="boot-line w32" />
+          <div class="boot-card small" />
+          <div class="boot-card small" />
+        </div>
+      </div>
+
+      <div v-else class="main">
+        <SideRail @settings="state.settingsOpen = true" @help="helpOpen = true" />
 
         <section class="content">
           <header class="page">
@@ -357,6 +391,7 @@ const todayTip = computed(
                       ? counts.doneByList[state.filter.listId] ?? 0
                       : 0
                   "
+                  @add="focusAdd"
                 />
               </template>
             </TaskList>
@@ -414,10 +449,10 @@ const todayTip = computed(
           <dl>
             <dt><kbd>N</kbd></dt><dd>聚焦快速添加</dd>
             <dt><kbd>Ctrl</kbd> + <kbd>F</kbd></dt><dd>搜索</dd>
-            <dt><kbd>Ctrl</kbd> + <kbd>S</kbd></dt><dd>保存当前任务</dd>
-            <dt><kbd>Esc</kbd></dt><dd>按层级关闭面板 / 详情 / 搜索</dd>
+            <dt><kbd>Esc</kbd></dt><dd>按层级关闭浮层 / 详情 / 搜索</dd>
             <dt><kbd>?</kbd></dt><dd>打开这份帮助</dd>
           </dl>
+          <p class="help-tip">任务详情里的标题、备注和其他字段都会自动保存，不需要手动保存。</p>
           <p class="help-tip">搜索框右侧「当前 / 全部」可以切换搜索范围。</p>
         </div>
       </div>
@@ -440,6 +475,85 @@ const todayTip = computed(
   gap: 14px;
   min-height: 0;
   padding: 0 14px 14px;
+}
+.boot {
+  flex: 1;
+  display: flex;
+  gap: 14px;
+  min-height: 0;
+  padding: 0 14px 14px;
+}
+.boot-rail {
+  width: 236px;
+  flex: 0 0 236px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding: 10px 10px 0;
+}
+.boot-content {
+  flex: 1;
+  min-width: 0;
+  padding: 24px 22px;
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+}
+.boot-detail {
+  width: 364px;
+  flex: 0 0 364px;
+  padding: 18px;
+  background: var(--panel-2);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+}
+.boot-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 20px;
+  margin-bottom: 18px;
+}
+.boot-line {
+  height: 10px;
+  margin-bottom: 14px;
+  border-radius: 4px;
+  background: var(--hair);
+  animation: boot-pulse 1.2s ease-in-out infinite;
+}
+.boot-line.tall {
+  height: 18px;
+  margin-bottom: 10px;
+}
+.boot-line.w24 { width: 24%; }
+.boot-line.w32 { width: 32%; }
+.boot-line.w34 { width: 34%; }
+.boot-line.w42 { width: 42%; }
+.boot-line.w46 { width: 46%; }
+.boot-line.w60 { width: 60%; }
+.boot-line.w64 { width: 64%; }
+.boot-line.w72 { width: 72%; }
+.boot-line.w78 { width: 78%; }
+.boot-line.w86 { width: 86%; }
+.boot-line.w88 { width: 88%; }
+.boot-line.w90 { width: 90%; }
+.boot-line.w92 { width: 92%; }
+.boot-line.w94 { width: 94%; }
+.boot-card {
+  height: 92px;
+  margin: 2px 0 20px;
+  border: 1px solid var(--hair);
+  border-radius: 8px;
+  background: var(--panel-2);
+  animation: boot-pulse 1.2s ease-in-out infinite;
+}
+.boot-card.small {
+  height: 64px;
+  margin-top: 18px;
+}
+@keyframes boot-pulse {
+  0%, 100% { opacity: 0.45; }
+  50% { opacity: 0.9; }
 }
 .content {
   flex: 1;
@@ -758,6 +872,11 @@ h1 {
   border-top: 1px solid var(--hair);
   color: var(--ink-3);
   font-size: 11.5px;
+}
+.help-tip + .help-tip {
+  margin-top: 6px;
+  padding-top: 0;
+  border-top: 0;
 }
 
 @media (max-width: 1120px) {
